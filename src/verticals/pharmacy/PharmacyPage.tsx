@@ -46,6 +46,8 @@ interface PharmacyStock {
   sku: string;
   name: string;
   stock_quantity: number;
+  batch_stock_quantity: number;
+  stock_difference: number;
   prescription_required: boolean;
   controlled_schedule: string;
   batch_count: number;
@@ -55,6 +57,7 @@ interface PharmacyStock {
 interface Dispense {
   id: string;
   number: number;
+  sale_id: string;
   patient_name: string;
   status: string;
   total_cents: number;
@@ -70,6 +73,11 @@ interface ControlledDispense {
   product_name: string;
   quantity: number;
   batch_numbers: string | null;
+}
+
+interface DispenseCartItem {
+  productId: string;
+  quantity: number;
 }
 
 const paymentMethods = [
@@ -93,6 +101,8 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
   const [stock, setStock] = useState<PharmacyStock[]>([]);
   const [dispenses, setDispenses] = useState<Dispense[]>([]);
   const [controlled, setControlled] = useState<ControlledDispense[]>([]);
+  const [productToConfigure, setProductToConfigure] = useState('');
+  const [dispenseCart, setDispenseCart] = useState<DispenseCartItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -148,9 +158,13 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
           controlled_schedule: String(data.get('controlled_schedule') || 'none'),
           default_shelf_life_days: Number(data.get('shelf_life') || 0) || null,
           notes: null,
+          opening_batch_number: String(data.get('opening_batch_number') || '').trim() || null,
+          opening_expiry_date: String(data.get('opening_expiry_date') || '') || null,
+          opening_cost_price_cents: Math.round(Number(data.get('opening_cost') || 0) * 100),
         },
       });
       form.reset();
+      setProductToConfigure('');
       setNotice('Produto configurado para a farmácia.');
       await loadData();
     } catch (reason) {
@@ -227,6 +241,10 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    if (!dispenseCart.length) {
+      setError('Adicione pelo menos um medicamento à dispensa.');
+      return;
+    }
     const idempotencyKey = crypto.randomUUID();
     setBusy(true);
     setError('');
@@ -240,10 +258,11 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
           customer_id: null,
           patient_name: String(data.get('patient_name') || '').trim() || null,
           payment_method: String(data.get('payment_method') || 'cash'),
-          items: [{ product_id: String(data.get('product_id') || ''), quantity: Number(data.get('quantity')) }],
+          items: dispenseCart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
         },
       });
       form.reset();
+      setDispenseCart([]);
       setNotice(`Dispensa #${result.number} concluída; os lotes foram consumidos por validade (FEFO).`);
       await loadData();
     } catch (reason) {
@@ -253,12 +272,78 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
     }
   }
 
+  function addDispenseItem(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const productId = String(data.get('product_id') || '');
+    const quantity = Number(data.get('quantity'));
+    if (!productId || !Number.isSafeInteger(quantity) || quantity < 1) {
+      setError('Escolha um medicamento e indique uma quantidade válida.');
+      return;
+    }
+    setError('');
+    setDispenseCart((current) => {
+      const existing = current.find((item) => item.productId === productId);
+      return existing
+        ? current.map((item) => item.productId === productId ? { ...item, quantity: item.quantity + quantity } : item)
+        : [...current, { productId, quantity }];
+    });
+    (form.elements.namedItem('product_id') as HTMLSelectElement).value = '';
+    (form.elements.namedItem('quantity') as HTMLInputElement).value = '1';
+  }
+
+  async function cancelDispense(dispense: Dispense) {
+    if (!window.confirm(`Anular a dispensa #${dispense.number}? Os lotes consumidos serão repostos e a venda associada será anulada.`)) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await request(`/sales/${dispense.sale_id}/cancel`, {
+        method: 'POST',
+        companyId,
+      });
+      setNotice(`Dispensa #${dispense.number} anulada; os lotes e o stock global foram repostos.`);
+      await loadData();
+    } catch (reason) {
+      setError(getErrorMessage(reason, 'Não foi possível anular a dispensa.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reconcileStock(item: PharmacyStock) {
+    const note = window.prompt(
+      `A soma dos lotes é ${item.batch_stock_quantity} e o stock global é ${item.stock_quantity}. Indique o motivo da reconciliação:`,
+    )?.trim();
+    if (!note) return;
+    if (!window.confirm(`Confirmar? O stock global de ${item.name} será ajustado para ${item.batch_stock_quantity}. As quantidades dos lotes não serão alteradas.`)) {
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await request('/pharmacy/stock/reconcile', {
+        method: 'POST',
+        companyId,
+        body: { product_id: item.product_id, note },
+      });
+      setNotice(`Stock global de ${item.name} reconciliado com a soma dos lotes.`);
+      await loadData();
+    } catch (reason) {
+      setError(getErrorMessage(reason, 'Não foi possível reconciliar o stock.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const unconfigured = products.filter((product) => !configured.some((item) => item.product_id === product.id));
+  const selectedProduct = unconfigured.find((product) => product.id === productToConfigure);
+  const stockMismatchCount = stock.filter((item) => item.stock_difference !== 0).length;
 
   return (
     <div className="ops-page">
       <div className="ops-page-heading">
-        <div><span className="eyebrow">FARMÁCIA</span><h1>Lotes e dispensas</h1><p>Configure medicamentos, receba lotes e registe prescrições e dispensas.</p></div>
+        <div><span className="eyebrow">FARMÁCIA</span><h1>Operação da farmácia</h1><p>Atenda no balcão com stock global, controlo por lote, prescrições e rastreabilidade.</p></div>
         <button type="button" className="ops-icon-button" aria-label="Atualizar farmácia" onClick={() => void loadData()}>↻</button>
       </div>
       {error && <div className="ops-alert ops-alert--error" role="alert">{error}</div>}
@@ -273,10 +358,11 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
 
           <VerticalWorkspacePanel id="stock" activeId={activeTab}>
           <section className="ops-card">
-            <div className="ops-card-heading"><div><h2>Stock farmacêutico</h2><p>Saldo, lotes disponíveis e validade mais próxima.</p></div></div>
-            <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Medicamento</th><th>Stock</th><th>Lotes</th><th>Validade próxima</th><th>Controlo</th></tr></thead><tbody>
-              {stock.map((item) => <tr key={item.product_id}><td>{item.name}<small>{item.sku}</small></td><td>{item.stock_quantity}</td><td>{item.batch_count}</td><td>{item.nearest_expiry || '—'}</td><td>{item.controlled_schedule === 'none' ? item.prescription_required ? 'Com prescrição' : 'Livre' : item.controlled_schedule}</td></tr>)}
-              {!stock.length && <tr><td className="ops-table-empty" colSpan={5}>Configure produtos e receba lotes para iniciar o stock farmacêutico.</td></tr>}
+            <div className="ops-card-heading"><div><h2>Medicamentos e disponibilidade</h2><p>O saldo dos lotes deve corresponder ao stock global do produto.</p></div></div>
+            {!!stockMismatchCount && <div className="ops-alert ops-alert--error" role="alert">{stockMismatchCount} medicamento(s) têm diferença. A reconciliação ajusta o saldo global para corresponder aos lotes; as quantidades dos lotes ficam intactas.</div>}
+            <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Medicamento</th><th>Stock global</th><th>Nos lotes</th><th>Diferença</th><th>Lotes</th><th>Validade próxima</th><th>Regime</th><th>Ação</th></tr></thead><tbody>
+              {stock.map((item) => <tr key={item.product_id}><td>{item.name}<small>{item.sku}</small></td><td>{item.stock_quantity}</td><td>{item.batch_stock_quantity}</td><td>{item.stock_difference}</td><td>{item.batch_count}</td><td>{item.nearest_expiry || '—'}</td><td>{item.controlled_schedule === 'none' ? item.prescription_required ? 'Com prescrição' : 'Venda livre' : item.controlled_schedule}</td><td>{item.stock_difference !== 0 && <button type="button" className="button button--quiet" disabled={busy} onClick={() => void reconcileStock(item)}>Reconciliar</button>}</td></tr>)}
+              {!stock.length && <tr><td className="ops-table-empty" colSpan={8}>Configure medicamentos e receba lotes para iniciar o stock da farmácia.</td></tr>}
             </tbody></table></div>
           </section>
           </VerticalWorkspacePanel>
@@ -285,7 +371,13 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
             <VerticalWorkspacePanel id="stock" activeId={activeTab}>
             <form className="ops-card ops-form-grid" onSubmit={(event) => void configureProduct(event)}>
               <div className="ops-card-heading ops-field--wide"><div><h2>Configurar medicamento</h2><p>Escolha um produto de stock e adicione os dados farmacêuticos.</p></div></div>
-              <label className="ops-field ops-field--wide"><span>Produto</span><select name="product_id" required defaultValue=""><option value="" disabled>Escolher produto</option>{unconfigured.map((product) => <option key={product.id} value={product.id}>{product.name} · {product.sku}</option>)}</select></label>
+              <label className="ops-field ops-field--wide"><span>Produto do catálogo</span><select name="product_id" required value={productToConfigure} onChange={(event) => setProductToConfigure(event.target.value)}><option value="" disabled>Escolher produto</option>{unconfigured.map((product) => <option key={product.id} value={product.id}>{product.name} · {product.sku} · stock {product.stock_quantity}</option>)}</select></label>
+              {Boolean(selectedProduct?.stock_quantity) && <>
+                <div className="ops-alert ops-field--wide" role="status">Este produto já tem {selectedProduct?.stock_quantity} unidade(s) no stock global. Identifica o lote de abertura para ligar esse saldo à validade e ao controlo FEFO da farmácia.</div>
+                <label className="ops-field"><span>Lote de abertura</span><input name="opening_batch_number" required maxLength={80} /></label>
+                <label className="ops-field"><span>Validade do lote de abertura</span><input name="opening_expiry_date" type="date" min={today()} required /></label>
+                <label className="ops-field"><span>Custo unitário (Kz)</span><input name="opening_cost" type="number" min="0" step="0.01" defaultValue="0" /></label>
+              </>}
               <label className="ops-field"><span>Princípio ativo</span><input name="active_ingredient" maxLength={200} /></label>
               <label className="ops-field"><span>Forma farmacêutica</span><input name="dosage_form" maxLength={80} placeholder="Comprimido, xarope…" /></label>
               <label className="ops-field"><span>Dosagem</span><input name="strength" maxLength={80} placeholder="500 mg" /></label>
@@ -327,13 +419,23 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
             </VerticalWorkspacePanel>
             <VerticalWorkspacePanel id="dispensing" activeId={activeTab}>
             <form className="ops-card ops-form-grid" onSubmit={(event) => void dispense(event)}>
-              <div className="ops-card-heading ops-field--wide"><div><h2>Dispensar produto</h2><p>O sistema escolhe os lotes válidos por FEFO.</p></div></div>
-              <label className="ops-field ops-field--wide"><span>Medicamento</span><select name="product_id" required defaultValue=""><option value="" disabled>Escolher produto</option>{configured.map((product) => <option key={product.product_id} value={product.product_id}>{product.name} · stock {product.stock_quantity}</option>)}</select></label>
+              <div className="ops-card-heading ops-field--wide"><div><h2>Atendimento de balcão</h2><p>Monte a dispensa; o sistema seleciona lotes válidos por FEFO.</p></div></div>
+              <label className="ops-field ops-field--wide"><span>Medicamento</span><select name="product_id" defaultValue=""><option value="" disabled>Pesquisar medicamento</option>{configured.map((product) => <option key={product.product_id} value={product.product_id}>{product.name} · {product.strength || product.sku} · stock {product.stock_quantity}</option>)}</select></label>
               <label className="ops-field"><span>Quantidade</span><input name="quantity" type="number" min="1" defaultValue="1" required /></label>
+              <div className="ops-form-actions"><button type="button" className="button button--quiet" disabled={busy || !configured.length} onClick={(event) => addDispenseItem(event.currentTarget.form!)}>Adicionar medicamento</button></div>
+              <section className="ops-card ops-field--wide" aria-label="Medicamentos na dispensa">
+                <div className="ops-card-heading"><div><h3>Dispensa atual</h3><p>{dispenseCart.length} medicamento(s)</p></div></div>
+                {dispenseCart.length ? <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Medicamento</th><th>Quantidade</th><th>Subtotal</th><th></th></tr></thead><tbody>
+                  {dispenseCart.map((item) => {
+                    const product = configured.find((row) => row.product_id === item.productId);
+                    return <tr key={item.productId}><td>{product?.name || 'Medicamento'}</td><td>{item.quantity}</td><td>{money((product?.unit_price_cents || 0) * item.quantity)}</td><td><button type="button" className="button button--quiet" onClick={() => setDispenseCart((current) => current.filter((row) => row.productId !== item.productId))}>Remover</button></td></tr>;
+                  })}
+                </tbody></table></div> : <p className="ops-table-empty">Adicione medicamentos para preparar a venda.</p>}
+              </section>
               <label className="ops-field"><span>Prescrição (opcional)</span><select name="prescription_id" defaultValue=""><option value="">Sem prescrição</option>{prescriptions.filter((item) => item.status === 'open' || item.status === 'partially_dispensed').map((item) => <option key={item.id} value={item.id}>#{item.number} · {item.patient_name}</option>)}</select></label>
               <label className="ops-field"><span>Paciente</span><input name="patient_name" maxLength={160} /></label>
               <label className="ops-field"><span>Pagamento</span><select name="payment_method">{paymentMethods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <div className="ops-form-actions"><button className="button button--primary" type="submit" disabled={busy || !configured.length}>Concluir dispensa</button></div>
+              <div className="ops-form-actions"><button className="button button--primary" type="submit" disabled={busy || !dispenseCart.length}>Concluir dispensa</button></div>
             </form>
             </VerticalWorkspacePanel>
           </section>
@@ -359,9 +461,9 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
           <section className="ops-industry-grid" hidden={activeTab !== 'dispensing'}>
             <VerticalWorkspacePanel id="dispensing" activeId={activeTab}>
             <section className="ops-card"><div className="ops-card-heading"><div><h2>Dispensas recentes</h2><p>{dispenses.length} registos</p></div></div>
-              <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Dispensa</th><th>Paciente</th><th>Valor</th><th>Estado</th><th>Data</th></tr></thead><tbody>
-                {dispenses.map((item) => <tr key={item.id}><td>#{item.number}</td><td>{item.patient_name}</td><td>{money(item.total_cents)}</td><td>{item.status}</td><td>{dateTime(item.created_at)}</td></tr>)}
-                {!dispenses.length && <tr><td className="ops-table-empty" colSpan={5}>Ainda não há dispensas.</td></tr>}
+              <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Dispensa</th><th>Paciente</th><th>Valor</th><th>Estado</th><th>Data</th><th>Ação</th></tr></thead><tbody>
+              {dispenses.map((item) => <tr key={item.id}><td>#{item.number}</td><td>{item.patient_name}</td><td>{money(item.total_cents)}</td><td>{item.status}</td><td>{dateTime(item.created_at)}</td><td>{item.status === 'completed' && <button type="button" className="button button--quiet" disabled={busy} onClick={() => void cancelDispense(item)}>Anular</button>}</td></tr>)}
+              {!dispenses.length && <tr><td className="ops-table-empty" colSpan={6}>Ainda não há dispensas.</td></tr>}
               </tbody></table></div>
             </section>
             <section className="ops-card"><div className="ops-card-heading"><div><h2>Registo de medicamentos controlados</h2><p>Rastreabilidade por paciente, medicamento e lote.</p></div></div>
