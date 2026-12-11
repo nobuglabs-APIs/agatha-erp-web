@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { request } from '../../api/client';
+import { mediaUrl, NetworkError, request } from '../../api/client';
+import { syncPendingSales } from '../../api/offlineSync';
+import {
+  listenOfflineChanges,
+  listPendingSales,
+  queuePendingSale,
+  retryPendingSale,
+} from '../../api/offlineStore';
 import type { Customer, Product, Sale } from './shared';
 import { dateTime, getErrorMessage, listPage, money, parseAmountCents } from './shared';
 import { DocumentSheet } from './DocumentSheet';
@@ -24,6 +31,8 @@ export function SalesPage({ companyId }: { companyId: string }) {
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('full');
   const [partialAmountInput, setPartialAmountInput] = useState('');
   const [productQuery, setProductQuery] = useState('');
+  const [customerQuery, setCustomerQuery] = useState('');
+  const [customerSearchOpen, setCustomerSearchOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -34,14 +43,22 @@ export function SalesPage({ companyId }: { companyId: string }) {
     setLoading(true);
     setError('');
     try {
-      const [productResult, customerResult, salesResult] = await Promise.all([
+      const [productResult, customerResult, salesResult, pendingSales] = await Promise.all([
         listPage<Product>('/products', companyId, 100),
         listPage<Customer>('/customers', companyId, 100),
         listPage<Sale>('/sales', companyId, 10),
+        listPendingSales<Sale>(companyId),
       ]);
       setProducts(productResult.items);
       setCustomers(customerResult.items);
-      setSales(salesResult.items);
+      setSales([
+        ...pendingSales.map((pending) => ({
+          ...pending.preview,
+          offline_sync_status: pending.status,
+          offline_sync_error: pending.error,
+        })),
+        ...salesResult.items,
+      ]);
     } catch (reason) {
       setError(getErrorMessage(reason, 'Não foi possível carregar o ponto de venda.'));
     } finally {
@@ -50,6 +67,9 @@ export function SalesPage({ companyId }: { companyId: string }) {
   }, [companyId]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+  useEffect(() => listenOfflineChanges((changedCompanyId) => {
+    if (changedCompanyId === companyId) void loadData();
+  }), [companyId, loadData]);
 
   const filteredProducts = useMemo(() => {
     const query = productQuery.trim().toLocaleLowerCase();
@@ -72,6 +92,21 @@ export function SalesPage({ companyId }: { companyId: string }) {
       ? parseAmountCents(partialAmountInput)
       : 0;
   const selectedCustomer = customers.find((customer) => customer.id === selectedCustomerId);
+  const filteredCustomers = useMemo(() => {
+    const query = customerQuery.trim().toLocaleLowerCase();
+    if (!query) return customers.slice(0, 6);
+    return customers.filter((customer) => [
+      customer.name,
+      customer.trade_name,
+      customer.nif,
+      customer.email,
+      customer.phone,
+      customer.address,
+      customer.province,
+      customer.country,
+      customer.customer_type,
+    ].some((value) => value?.toLocaleLowerCase().includes(query))).slice(0, 8);
+  }, [customerQuery, customers]);
   const canCheckout = cartEntries.length > 0
     && totalCents > 0
     && paidCents !== null
@@ -96,34 +131,100 @@ export function SalesPage({ companyId }: { companyId: string }) {
     });
   }
 
+  async function retrySale(sale: Sale) {
+    if (!sale.offline_idempotency_key) {
+      setError('Não foi possível identificar a venda offline para tentar novamente.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await retryPendingSale(companyId, sale.offline_idempotency_key);
+      await syncPendingSales(companyId);
+      await loadData();
+    } catch (reason) {
+      setError(getErrorMessage(reason, 'Não foi possível tentar sincronizar a venda novamente.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function checkout() {
     if (!canCheckout) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const sale = await request<Sale>('/sales', {
-        method: 'POST',
-        companyId,
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
-        body: {
+      const idempotencyKey = crypto.randomUUID();
+      const payload = {
+        customer_id: selectedCustomerId || null,
+        items: cartEntries.map((product) => ({ product_id: product.id, quantity: cart[product.id] })),
+        payments: paidCents ? [{ method: paymentMethod, amount_cents: paidCents }] : [],
+      };
+      let sale: Sale;
+      try {
+        sale = await request<Sale>('/sales', {
+          method: 'POST',
+          companyId,
+          headers: { 'Idempotency-Key': idempotencyKey },
+          body: payload,
+        });
+      } catch (reason) {
+        if (!(reason instanceof NetworkError)) throw reason;
+        const preview: Sale = {
+          id: `offline:${idempotencyKey}`,
+          offline_idempotency_key: idempotencyKey,
+          number: 0,
           customer_id: selectedCustomerId || null,
-          items: cartEntries.map((product) => ({ product_id: product.id, quantity: cart[product.id] })),
-          payments: paidCents ? [{ method: paymentMethod, amount_cents: paidCents }] : [],
-        },
-      });
+          status: 'pending_sync',
+          subtotal_cents: subtotalCents,
+          tax_cents: taxCents,
+          discount_cents: 0,
+          total_cents: totalCents,
+          paid_cents: paidCents,
+          refunded_cents: 0,
+          created_at: new Date().toISOString(),
+          invoice_document_id: null,
+          invoice_document_number: null,
+          invoice_document_type: null,
+          offline_sync_status: 'pending',
+        };
+        await queuePendingSale({
+          idempotencyKey,
+          companyId,
+          payload,
+          preview,
+          createdAt: preview.created_at,
+          status: 'pending',
+          error: null,
+        });
+        setNotice('Venda guardada neste dispositivo. Valores, stock e documento fiscal serão confirmados pela API ao sincronizar.');
+        setCart({});
+        setSelectedCustomerId('');
+        setCustomerQuery('');
+        setCustomerSearchOpen(false);
+        setPaymentMode('full');
+        setPartialAmountInput('');
+        await loadData();
+        return;
+      }
       const documentLabel = sale.invoice_document_type === 'invoice_receipt' ? 'fatura-recibo' : 'fatura';
       setNotice(sale.invoice_document_number
         ? `Venda #${sale.number} registada e ${documentLabel} ${sale.invoice_document_number} emitida.`
         : `Venda #${sale.number} registada. Documento fiscal não retornado.`);
       setCart({});
       setSelectedCustomerId('');
+      setCustomerQuery('');
+      setCustomerSearchOpen(false);
       setPaymentMode('full');
       setPartialAmountInput('');
       if (sale.invoice_document_id) setSheetDocumentId(sale.invoice_document_id);
       await loadData();
     } catch (reason) {
-      setError(getErrorMessage(reason, 'Não foi possível concluir a venda.'));
+      const message = getErrorMessage(reason, 'Não foi possível concluir a venda.');
+      setError(message.includes('for pharmacy products must use the pharmacy workflow')
+        ? 'Este medicamento é controlado por lote. Registe a venda em Farmácia → Balcão para validar a validade e consumir os lotes corretamente.'
+        : message);
     } finally {
       setBusy(false);
     }
@@ -148,7 +249,13 @@ export function SalesPage({ companyId }: { companyId: string }) {
               {filteredProducts.map((product) => {
                 const unavailable = product.track_stock && product.stock_quantity <= 0;
                 return <button type="button" className="ops-pos-product" disabled={unavailable} key={product.id} onClick={() => addToCart(product)}>
-                  <span className="ops-pos-product__symbol">{product.name.slice(0, 1).toUpperCase()}<b>＋</b></span>
+                  <span className="ops-pos-product__image">
+                    {product.image_url
+                      ? <img src={mediaUrl(product.image_url)} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />
+                      : null}
+                    <span>{product.name.slice(0, 1).toUpperCase()}</span>
+                    <b>＋</b>
+                  </span>
                   <strong>{product.name}</strong><small>{product.sku}{product.track_stock ? ` · ${product.stock_quantity} un.` : ''}</small>
                   <span className="ops-pos-product__price">{money(product.unit_price_cents)}</span>
                   {unavailable && <i className="ops-pos-product__unavailable">Sem stock</i>}
@@ -161,10 +268,100 @@ export function SalesPage({ companyId }: { companyId: string }) {
 
         <aside className="ops-card ops-pos-cart">
           <div className="ops-card-heading"><div><h2>Venda atual</h2><p>{cartEntries.reduce((sum, product) => sum + cart[product.id], 0)} artigos</p></div><button type="button" className="ops-text-button" onClick={() => setCart({})} disabled={!cartEntries.length}>Limpar</button></div>
-          <label className="ops-field"><span>Cliente</span><select value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)}><option value="">Consumidor final</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.trade_name || customer.name}{customer.nif ? ` · ${customer.nif}` : ''}</option>)}</select></label>
+          <div className="ops-pos-customer">
+            <label className="ops-field">
+              <span>Cliente</span>
+              <span className="ops-pos-customer__input">
+                <span aria-hidden="true">⌕</span>
+                <input
+                  type="search"
+                  role="combobox"
+                  aria-expanded={customerSearchOpen}
+                  aria-controls="ops-pos-customer-results"
+                  autoComplete="off"
+                  value={customerSearchOpen ? customerQuery : selectedCustomer ? (selectedCustomer.trade_name || selectedCustomer.name) : customerQuery}
+                  placeholder="Nome, NIF, telefone ou email"
+                  onFocus={() => setCustomerSearchOpen(true)}
+                  onChange={(event) => {
+                    setCustomerQuery(event.target.value);
+                    setCustomerSearchOpen(true);
+                  }}
+                  onBlur={() => window.setTimeout(() => setCustomerSearchOpen(false), 120)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') setCustomerSearchOpen(false);
+                  }}
+                />
+                {selectedCustomerId && (
+                  <button
+                    type="button"
+                    aria-label="Remover cliente da venda"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setSelectedCustomerId('');
+                      setCustomerQuery('');
+                      setCustomerSearchOpen(false);
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            </label>
+            {customerSearchOpen && (
+              <div className="ops-pos-customer__results" id="ops-pos-customer-results" role="listbox">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={!selectedCustomerId}
+                  className={!selectedCustomerId ? 'ops-pos-customer__result ops-pos-customer__result--active' : 'ops-pos-customer__result'}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    setSelectedCustomerId('');
+                    setCustomerQuery('');
+                    setCustomerSearchOpen(false);
+                  }}
+                >
+                  <span className="ops-pos-customer__avatar">CF</span>
+                  <span><strong>Consumidor final</strong><small>Venda sem identificação do cliente</small></span>
+                  {!selectedCustomerId && <b>✓</b>}
+                </button>
+                {filteredCustomers.map((customer) => (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={selectedCustomerId === customer.id}
+                    className={selectedCustomerId === customer.id ? 'ops-pos-customer__result ops-pos-customer__result--active' : 'ops-pos-customer__result'}
+                    key={customer.id}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setSelectedCustomerId(customer.id);
+                      setCustomerQuery('');
+                      setCustomerSearchOpen(false);
+                    }}
+                  >
+                    <span className="ops-pos-customer__avatar">{(customer.trade_name || customer.name).slice(0, 1).toUpperCase()}</span>
+                    <span>
+                      <strong>{customer.trade_name || customer.name}</strong>
+                      <small>{[customer.nif, customer.phone, customer.email].filter(Boolean).join(' · ') || 'Cliente sem dados de contacto'}</small>
+                    </span>
+                    {selectedCustomerId === customer.id && <b>✓</b>}
+                  </button>
+                ))}
+                {!filteredCustomers.length && (
+                  <div className="ops-pos-customer__empty">Nenhum cliente corresponde à pesquisa.</div>
+                )}
+              </div>
+            )}
+          </div>
           <div className="ops-cart-lines">
             {cartEntries.map((product) => (
               <div className="ops-cart-line" key={product.id}>
+                <span className="ops-cart-line__image">
+                  {product.image_url
+                    ? <img src={mediaUrl(product.image_url)} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />
+                    : null}
+                  <b>{product.name.slice(0, 1).toUpperCase()}</b>
+                </span>
                 <span className="ops-cart-line__info"><strong>{product.name}</strong><small>{money(product.unit_price_cents)} cada</small></span>
                 <span className="ops-quantity"><button type="button" onClick={() => changeQuantity(product.id, -1)} aria-label={`Remover uma unidade de ${product.name}`}>−</button><strong>{cart[product.id]}</strong><button type="button" disabled={product.track_stock && cart[product.id] >= product.stock_quantity} onClick={() => changeQuantity(product.id, 1)} aria-label={`Adicionar uma unidade de ${product.name}`}>＋</button></span>
               </div>
@@ -193,7 +390,7 @@ export function SalesPage({ companyId }: { companyId: string }) {
       <section className="ops-card">
         <div className="ops-card-heading"><div><h2>Vendas recentes</h2><p>Últimos registos da empresa</p></div><button type="button" className="ops-icon-button" aria-label="Atualizar vendas" onClick={() => void loadData()}>↻</button></div>
         <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Número</th><th>Data</th><th>Estado</th><th>Total</th><th>Recebido</th><th>Documento fiscal</th></tr></thead><tbody>
-          {sales.map((sale) => <tr key={sale.id}><td><strong>#{sale.number}</strong></td><td>{dateTime(sale.created_at)}</td><td><span className={`ops-sale-status ops-sale-status--${sale.status}`}>{sale.status === 'paid' ? 'Pago' : sale.status === 'cancelled' ? 'Anulado' : sale.status === 'partially_paid' ? 'Parcial' : 'Em aberto'}</span></td><td><strong>{money(sale.total_cents)}</strong></td><td>{money(sale.paid_cents)}</td><td>{sale.invoice_document_id ? <button type="button" className="ops-text-button" onClick={() => setSheetDocumentId(sale.invoice_document_id)}>{sale.invoice_document_number} · Ver fatura</button> : '—'}</td></tr>)}
+          {sales.map((sale) => <tr key={sale.id}><td><strong>{sale.status === 'pending_sync' ? 'Pendente' : `#${sale.number}`}</strong></td><td>{dateTime(sale.created_at)}</td><td><span className={`ops-sale-status ops-sale-status--${sale.offline_sync_status === 'failed' ? 'sync-failed' : sale.status}`}>{sale.offline_sync_status === 'failed' ? 'Requer atenção' : sale.offline_sync_status === 'pending' ? 'A sincronizar' : sale.status === 'paid' ? 'Pago' : sale.status === 'cancelled' ? 'Anulado' : sale.status === 'partially_paid' ? 'Parcial' : 'Em aberto'}</span>{sale.offline_sync_error && <small className="ops-offline-error">{sale.offline_sync_error}</small>}{sale.offline_sync_status === 'failed' && <button type="button" className="ops-text-button" disabled={busy} onClick={() => void retrySale(sale)}>Tentar novamente</button>}</td><td><strong>{money(sale.total_cents)}</strong></td><td>{money(sale.paid_cents)}</td><td>{sale.invoice_document_id ? <button type="button" className="ops-text-button" onClick={() => setSheetDocumentId(sale.invoice_document_id)}>{sale.invoice_document_number} · Ver fatura</button> : sale.offline_sync_status === 'pending' ? 'Emitido após sincronização' : '—'}</td></tr>)}
           {!sales.length && <tr><td className="ops-table-empty" colSpan={6}>As vendas concluídas aparecerão aqui.</td></tr>}
         </tbody></table></div>
       </section>

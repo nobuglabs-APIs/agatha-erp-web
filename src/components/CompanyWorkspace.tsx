@@ -3,6 +3,7 @@ import { ApiError, mediaUrl, request, upload } from '../api/client';
 import { Icon } from './Icon';
 import { OperationalWorkspace } from './OperationalWorkspace';
 import { IndustrySettingsPage } from './operations/IndustryPage';
+import { bundledVerticalCode, getVertical } from '../verticals/registry';
 import type {
   Company,
   CompanyDocument,
@@ -317,17 +318,42 @@ export function CompanyWorkspace({
     return <main className="workspace-main"><div className="alert alert--error">{error || 'Não foi possível encontrar esta empresa.'}</div><button className="button button--primary" onClick={() => void loadCompany()}>Tentar novamente</button></main>;
   }
   if (company.status === 'approved' && businessType) {
+    if (bundledVerticalCode && bundledVerticalCode !== businessType.code) {
+      const bundledVerticalName = getVertical(bundledVerticalCode)?.name || bundledVerticalCode;
+      return (
+        <main className="workspace-main">
+          <div className="workspace-heading">
+            <div>
+              <span className="eyebrow">EDIÇÃO {bundledVerticalName.toLocaleUpperCase()}</span>
+              <h1>Esta empresa usa outra vertical</h1>
+              <p>{company.trade_name || company.legal_name} está configurada como {businessType.name}. Este instalador inclui apenas a experiência de {bundledVerticalName}.</p>
+            </div>
+          </div>
+          {profile.companies.length > 1 ? (
+            <label className="company-select">
+              <span>Alterar empresa ativa</span>
+              <select value={selectedCompanyId} onChange={(event) => onCompanyChange(event.target.value)}>
+                {profile.companies.map((item) => <option key={item.company_id} value={item.company_id}>{item.company_name}</option>)}
+              </select>
+            </label>
+          ) : <p>Instale a edição correspondente a {businessType.name} para trabalhar nesta empresa.</p>}
+        </main>
+      );
+    }
     return (
       <OperationalWorkspace
         profile={profile}
         companyId={selectedCompanyId}
         companyName={company.trade_name || company.legal_name}
+        company={company}
         onLogout={onLogout}
         memberships={profile.companies}
         onCompanyChange={onCompanyChange}
-        defaultView={canManage && subscription?.status !== 'active' && subscription?.status !== 'trialing' ? 'billing' : 'overview'}
+        defaultView={canManage && subscription?.status !== 'active' && subscription?.status !== 'trialing' ? 'billing' : `industry:${businessType.code}`}
+        primaryVerticalCode={businessType.code}
         billingOnly={canManage && subscription?.status !== 'active' && subscription?.status !== 'trialing'}
         onSubscriptionChange={() => void loadCompany()}
+        onCompanyUpdated={(updated) => setCompany(updated)}
       />
     );
   }

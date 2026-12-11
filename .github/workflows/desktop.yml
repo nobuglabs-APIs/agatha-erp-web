@@ -1,0 +1,57 @@
+name: Ágata ERP Desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  desktop:
+    name: ${{ matrix.platform }} / ${{ matrix.vertical }}
+    strategy:
+      fail-fast: false
+      matrix:
+        vertical: [commerce, restaurant, barbershop, pharmacy, hospitality]
+        include:
+          - platform: Linux
+            os: ubuntu-24.04
+          - platform: Windows
+            os: windows-latest
+          - platform: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm ci --prefix ./agatha-erp-desktop --no-audit --no-fund
+      - name: Validate production API URL
+        run: node ./scripts/validate-production-api-url.mjs
+        env:
+          VITE_AGATHA_API_BASE_URL: ${{ vars.AGATHA_API_BASE_URL }}
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VITE_AGATHA_API_BASE_URL: ${{ vars.AGATHA_API_BASE_URL }}
+        with:
+          projectPath: ./agatha-erp-desktop
+          args: --config src-tauri/tauri-${{ matrix.vertical }}.conf.json
+          tagName: ${{ github.ref_name }}
+          releaseName: "Ágata ERP ${{ github.ref_name }}"
+          releaseDraft: true
+          prerelease: false

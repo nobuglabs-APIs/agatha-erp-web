@@ -1,0 +1,7 @@
+{
+  "productName": "Agatha ERP Barbearia",
+  "identifier": "ao.nobuglabs.agatha.erp.barbershop",
+  "build": {
+    "beforeBuildCommand": "npm --prefix .. run build:desktop:barbershop"
+  }
+}

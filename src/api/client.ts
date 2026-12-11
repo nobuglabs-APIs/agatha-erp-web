@@ -1,14 +1,22 @@
 import type { TokenResponse } from './types';
+import { cacheResponse, readCachedResponse } from './offlineStore';
 
 const configuredApiBaseUrl = import.meta.env.VITE_AGATHA_API_BASE_URL;
+const isDesktopRuntime = typeof window !== 'undefined'
+  && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 const useLocalDevProxy = import.meta.env.DEV
   && (!configuredApiBaseUrl || /^https?:\/\/(localhost|127\.0\.0\.1):8080\/api\/v1\/?$/i.test(configuredApiBaseUrl));
-const apiBaseUrl = (import.meta.env.PROD || useLocalDevProxy
-  ? '/api/v1'
-  : configuredApiBaseUrl || 'http://localhost:8080/api/v1')
-  .replace(/\/+$/, '');
+const apiBaseUrl = (isDesktopRuntime
+  ? configuredApiBaseUrl || 'http://localhost:8080/api/v1'
+  : import.meta.env.PROD || useLocalDevProxy
+    ? '/api/v1'
+    : configuredApiBaseUrl || 'http://localhost:8080/api/v1'
+).replace(/\/+$/, '');
 const ACCESS_TOKEN_KEY = 'agatha_access_token';
 const REFRESH_TOKEN_KEY = 'agatha_refresh_token';
+const isDesktop = typeof window !== 'undefined'
+  && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
+const persistentStorage = isDesktop ? localStorage : sessionStorage;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -20,18 +28,40 @@ export class ApiError extends Error {
   }
 }
 
+export class NetworkError extends Error {
+  constructor(message = 'Não foi possível contactar a API.') {
+    super(message);
+    this.name = 'NetworkError';
+  }
+}
+
 export function saveTokens(tokens: TokenResponse): void {
   sessionStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
   sessionStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
+  if (isDesktop) {
+    persistentStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
+    persistentStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token);
+  }
 }
 
 export function clearTokens(): void {
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  if (isDesktop) {
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  }
 }
 
 export function hasSession(): boolean {
-  return sessionStorage.getItem(ACCESS_TOKEN_KEY) !== null;
+  if (sessionStorage.getItem(ACCESS_TOKEN_KEY) !== null) return true;
+  if (!isDesktop) return false;
+  const accessToken = localStorage.getItem(ACCESS_TOKEN_KEY);
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!accessToken) return false;
+  sessionStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
+  if (refreshToken) sessionStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  return true;
 }
 
 export async function logoutSession(): Promise<void> {
@@ -86,11 +116,19 @@ async function requestResponse(
   }
   if (companyId) headers.set('X-Company-Id', companyId);
 
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    });
+  } catch (reason) {
+    if (reason instanceof TypeError) {
+      throw new NetworkError(reason.message);
+    }
+    throw reason;
+  }
   if (response.status === 401 && retry && token && await renewSession()) {
     return requestResponse(path, method, body, companyId, false, extraHeaders);
   }
@@ -129,15 +167,37 @@ export async function request<T>(
     headers?: HeadersInit;
   } = {},
 ): Promise<T> {
-  const response = await requestResponse(
-    path,
-    options.method || 'GET',
-    options.body,
-    options.companyId,
-    true,
-    options.headers,
-  );
-  return parseResponse<T>(response);
+  const method = options.method || 'GET';
+  if (method === 'GET' && options.companyId && !navigator.onLine) {
+    const cached = await readCachedResponse<T>(options.companyId, path);
+    if (cached !== undefined) return cached;
+    throw new NetworkError('Sem ligação à internet e sem dados guardados neste dispositivo.');
+  }
+  if (method === 'POST' && path === '/sales' && options.companyId && !navigator.onLine) {
+    throw new NetworkError();
+  }
+
+  try {
+    const response = await requestResponse(
+      path,
+      method,
+      options.body,
+      options.companyId,
+      true,
+      options.headers,
+    );
+    const result = await parseResponse<T>(response);
+    if (method === 'GET' && options.companyId) {
+      await cacheResponse(options.companyId, path, result);
+    }
+    return result;
+  } catch (reason) {
+    if (method === 'GET' && options.companyId && reason instanceof NetworkError) {
+      const cached = await readCachedResponse<T>(options.companyId, path);
+      if (cached !== undefined) return cached;
+    }
+    throw reason;
+  }
 }
 
 export async function requestBlob(path: string, companyId: string): Promise<Blob> {
