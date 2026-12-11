@@ -8,6 +8,11 @@
     "dev:desktop": "vite --mode desktop --port 3002 --host 0.0.0.0",
     "build": "tsc -b && vite build",
     "build:desktop": "tsc -b && vite build --mode desktop",
+    "build:desktop:commerce": "node scripts/build-desktop.mjs commerce",
+    "build:desktop:restaurant": "node scripts/build-desktop.mjs restaurant",
+    "build:desktop:barbershop": "node scripts/build-desktop.mjs barbershop",
+    "build:desktop:pharmacy": "node scripts/build-desktop.mjs pharmacy",
+    "build:desktop:hospitality": "node scripts/build-desktop.mjs hospitality",
     "preview": "vite preview --port 3002 --host 0.0.0.0",
     "lint": "tsc --noEmit"
   },

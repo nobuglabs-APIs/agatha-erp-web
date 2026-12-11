@@ -221,7 +221,10 @@ export function SalesPage({ companyId }: { companyId: string }) {
       if (sale.invoice_document_id) setSheetDocumentId(sale.invoice_document_id);
       await loadData();
     } catch (reason) {
-      setError(getErrorMessage(reason, 'Não foi possível concluir a venda.'));
+      const message = getErrorMessage(reason, 'Não foi possível concluir a venda.');
+      setError(message.includes('for pharmacy products must use the pharmacy workflow')
+        ? 'Este medicamento é controlado por lote. Registe a venda em Farmácia → Balcão para validar a validade e consumir os lotes corretamente.'
+        : message);
     } finally {
       setBusy(false);
     }

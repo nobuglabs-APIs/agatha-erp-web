@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { request } from '../api/client';
 import { syncPendingSales } from '../api/offlineSync';
 import { listenOfflineChanges, listPendingSales } from '../api/offlineStore';
@@ -347,12 +347,14 @@ export function OperationalWorkspace({
             const VerticalPage = vertical.component;
             return (
               <div className="ops-vertical-workspace" data-vertical={vertical.code}>
-                <VerticalPage
-                  key={`${vertical.code}-${refreshKey}`}
-                  companyId={companyId}
-                  activeTab={verticalTab}
-                  onSelectTab={selectVerticalTab}
-                />
+                <Suspense fallback={<div className="ops-loading"><span className="loading-dot" />A preparar {vertical.name.toLocaleLowerCase()}…</div>}>
+                  <VerticalPage
+                    key={`${vertical.code}-${refreshKey}`}
+                    companyId={companyId}
+                    activeTab={verticalTab}
+                    onSelectTab={selectVerticalTab}
+                  />
+                </Suspense>
               </div>
             );
           })()}

@@ -1,0 +1,7 @@
+{
+  "productName": "Agatha ERP Farmacia",
+  "identifier": "ao.nobuglabs.agatha.erp.pharmacy",
+  "build": {
+    "beforeBuildCommand": "npm --prefix .. run build:desktop:pharmacy"
+  }
+}

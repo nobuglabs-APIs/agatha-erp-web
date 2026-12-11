@@ -1,0 +1,7 @@
+{
+  "productName": "Agatha ERP Hotelaria",
+  "identifier": "ao.nobuglabs.agatha.erp.hospitality",
+  "build": {
+    "beforeBuildCommand": "npm --prefix .. run build:desktop:hospitality"
+  }
+}

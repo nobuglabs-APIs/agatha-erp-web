@@ -1,0 +1,7 @@
+{
+  "productName": "Agatha ERP Restaurante",
+  "identifier": "ao.nobuglabs.agatha.erp.restaurant",
+  "build": {
+    "beforeBuildCommand": "npm --prefix .. run build:desktop:restaurant"
+  }
+}
