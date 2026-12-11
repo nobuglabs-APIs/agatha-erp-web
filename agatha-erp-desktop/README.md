@@ -34,8 +34,29 @@ para desenvolvimento e não deve ser usado numa distribuição de produção.
 npm run tauri:build
 ```
 
-O build do ERP web é executado antes do empacotamento desktop e também aponta
-para `http://localhost:8080/api/v1` para permitir testes locais.
+Este comando gera a edição universal de desenvolvimento. Para gerar um
+instalador dedicado, use a configuração da vertical desejada:
+
+```bash
+npm run tauri:build -- --config src-tauri/tauri.restaurant.conf.json
+npm run tauri:build -- --config src-tauri/tauri.commerce.conf.json
+npm run tauri:build -- --config src-tauri/tauri.barbershop.conf.json
+npm run tauri:build -- --config src-tauri/tauri.pharmacy.conf.json
+npm run tauri:build -- --config src-tauri/tauri.hospitality.conf.json
+```
+
+Cada configuração dá à aplicação um identificador próprio e chama o build
+web daquela vertical. O build dedicado mantém shell e capacidades comuns, mas
+remove as outras experiências verticais do instalador. O workflow do GitHub
+gera os cinco produtos para Linux, Windows e macOS.
+
+O build local usa as ferramentas desktop do Tauri; para poupar memória, os
+instaladores de distribuição são gerados no GitHub Actions. O modo desktop usa
+`.env.desktop` localmente. Para distribuição, configure a variável de repositório
+`AGATHA_API_BASE_URL` no GitHub Actions com o URL público HTTPS terminado em
+`/api/v1` (por exemplo, `https://api.exemplo.ao/api/v1`). O workflow recusa
+publicar instaladores se essa variável estiver ausente ou inválida, evitando
+gerar um aplicativo que tente contactar `localhost` no computador do cliente.
 
 Para produção, configure uma API HTTPS e CORS para a origem do aplicativo antes
 de gerar os instaladores.

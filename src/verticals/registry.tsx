@@ -1,10 +1,5 @@
-import type { ComponentType } from 'react';
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { IconName } from '../components/Icon';
-import { BarbershopPage } from './barbershop';
-import { CommercePage } from './commerce';
-import { HospitalityPage } from './hospitality';
-import { PharmacyPage } from './pharmacy';
-import { RestaurantPage } from './restaurant';
 
 export type VerticalCode =
   | 'commerce'
@@ -32,11 +27,11 @@ export interface VerticalDefinition {
     surfaceSoft: string;
   };
   tabs: Array<{ id: string; label: string }>;
-  component: ComponentType<VerticalWorkspaceProps>;
+  component: LazyExoticComponent<ComponentType<VerticalWorkspaceProps>>;
 }
 
-export const verticalRegistry: readonly VerticalDefinition[] = [
-  {
+function commerce(): VerticalDefinition {
+  return {
     code: 'commerce',
     name: 'Comércio',
     description: 'Vendas rápidas, stock, promoções e devoluções.',
@@ -48,9 +43,12 @@ export const verticalRegistry: readonly VerticalDefinition[] = [
       { id: 'promotions', label: 'Promoções' },
       { id: 'returns', label: 'Devoluções' },
     ],
-    component: CommercePage,
-  },
-  {
+    component: lazy<ComponentType<VerticalWorkspaceProps>>(() => import('./commerce').then(({ CommercePage }) => ({ default: CommercePage }))),
+  };
+}
+
+function restaurant(): VerticalDefinition {
+  return {
     code: 'restaurant',
     name: 'Restaurante',
     description: 'Mesas, pedidos, cozinha e contas.',
@@ -63,9 +61,12 @@ export const verticalRegistry: readonly VerticalDefinition[] = [
       { id: 'kitchen', label: 'Cozinha' },
       { id: 'menu', label: 'Carta' },
     ],
-    component: RestaurantPage,
-  },
-  {
+    component: lazy<ComponentType<VerticalWorkspaceProps>>(() => import('./restaurant').then(({ RestaurantPage }) => ({ default: RestaurantPage }))),
+  };
+}
+
+function barbershop(): VerticalDefinition {
+  return {
     code: 'barbershop',
     name: 'Barbearia',
     description: 'Agenda, profissionais, serviços e comissões.',
@@ -78,24 +79,30 @@ export const verticalRegistry: readonly VerticalDefinition[] = [
       { id: 'services', label: 'Serviços' },
       { id: 'commissions', label: 'Comissões' },
     ],
-    component: BarbershopPage,
-  },
-  {
+    component: lazy<ComponentType<VerticalWorkspaceProps>>(() => import('./barbershop').then(({ BarbershopPage }) => ({ default: BarbershopPage }))),
+  };
+}
+
+function pharmacy(): VerticalDefinition {
+  return {
     code: 'pharmacy',
     name: 'Farmácia',
-    description: 'Lotes, validade, prescrições e dispensa controlada.',
+    description: 'Atendimento de balcão, medicamentos, lotes, validade e prescrições.',
     icon: 'pill',
     emblem: '+',
     theme: { accent: '#3b8c7a', accentStrong: '#246557', surface: '#f8fcfa', surfaceSoft: '#eaf5f1' },
     tabs: [
-      { id: 'stock', label: 'Stock' },
+      { id: 'dispensing', label: 'Balcão' },
+      { id: 'stock', label: 'Medicamentos' },
+      { id: 'batches', label: 'Lotes e validade' },
       { id: 'prescriptions', label: 'Prescrições' },
-      { id: 'dispensing', label: 'Dispensas' },
-      { id: 'batches', label: 'Lotes' },
     ],
-    component: PharmacyPage,
-  },
-  {
+    component: lazy<ComponentType<VerticalWorkspaceProps>>(() => import('./pharmacy').then(({ PharmacyPage }) => ({ default: PharmacyPage }))),
+  };
+}
+
+function hospitality(): VerticalDefinition {
+  return {
     code: 'hospitality',
     name: 'Hotelaria',
     description: 'Quartos, reservas, estadias e limpeza.',
@@ -107,9 +114,36 @@ export const verticalRegistry: readonly VerticalDefinition[] = [
       { id: 'reservations', label: 'Reservas' },
       { id: 'housekeeping', label: 'Limpeza' },
     ],
-    component: HospitalityPage,
-  },
+    component: lazy<ComponentType<VerticalWorkspaceProps>>(() => import('./hospitality').then(({ HospitalityPage }) => ({ default: HospitalityPage }))),
+  };
+}
+
+// O build desktop dedicado define a vertical como constante. As comparações
+// diretas permitem ao bundler eliminar definições e chunks não selecionados.
+const supportedVerticals: readonly VerticalCode[] = [
+  'commerce',
+  'restaurant',
+  'barbershop',
+  'pharmacy',
+  'hospitality',
 ];
+export const bundledVerticalCode: VerticalCode | null = supportedVerticals.includes(
+  __AGATHA_PRODUCT_VERTICAL__ as VerticalCode,
+)
+  ? __AGATHA_PRODUCT_VERTICAL__ as VerticalCode
+  : null;
+
+export const verticalRegistry: readonly VerticalDefinition[] = __AGATHA_PRODUCT_VERTICAL__ === 'commerce'
+  ? [commerce()]
+  : __AGATHA_PRODUCT_VERTICAL__ === 'restaurant'
+    ? [restaurant()]
+    : __AGATHA_PRODUCT_VERTICAL__ === 'barbershop'
+      ? [barbershop()]
+      : __AGATHA_PRODUCT_VERTICAL__ === 'pharmacy'
+        ? [pharmacy()]
+        : __AGATHA_PRODUCT_VERTICAL__ === 'hospitality'
+          ? [hospitality()]
+          : [commerce(), restaurant(), barbershop(), pharmacy(), hospitality()];
 
 export function getVertical(code: string): VerticalDefinition | undefined {
   return verticalRegistry.find((vertical) => vertical.code === code);
