@@ -2298,3 +2298,60 @@ img { max-width: 100%; }
   .inv-table thead { display: table-header-group; }
   .invoice-sheet a { color: inherit; text-decoration: none; }
 }
+
+.ops-checkbox { display: flex; align-items: center; gap: 9px; color: var(--ink-soft); font-size: 10px; }
+.ops-checkbox input, .catalog-inactive-toggle input, .catalog-default-check input { accent-color: var(--brand); }
+.team-role-layout { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 24px; }
+.team-role-list { display: grid; align-content: start; gap: 8px; }
+.team-role-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.team-role-item > div:first-child, .catalog-row__main, .fiscal-history-row > div { display: grid; gap: 4px; }
+.team-role-item strong, .catalog-row__main strong { color: var(--ink); font-size: 10.5px; }
+.team-role-item small, .catalog-row__main small, .fiscal-history-row small { color: var(--faint); font-size: 9px; }
+.team-role-form { display: grid; align-content: start; gap: 12px; }
+.team-role-form h3 { margin: 0; color: var(--ink); font-size: 12px; }
+.team-permissions { display: grid; max-height: 270px; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 12px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.team-permissions legend { padding: 0 5px; color: var(--muted); font-size: 9px; font-weight: 700; }
+.team-permissions label { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-soft); font-size: 9px; overflow-wrap: anywhere; }
+.team-permissions input { margin: 1px 0 0; accent-color: var(--brand); }
+.catalog-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
+.catalog-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+.catalog-tab { padding: 8px 11px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 700; }
+.catalog-tab--active { border-color: var(--line); background: var(--surface-soft); color: var(--brand-strong); }
+.catalog-inactive-toggle, .catalog-default-check { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 9.5px; white-space: nowrap; }
+.catalog-section { display: grid; gap: 16px; }
+.catalog-create-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 10px; padding: 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-soft); }
+.catalog-create-form .button { min-height: 38px; }
+.catalog-default-check { min-height: 38px; }
+.catalog-list { display: grid; gap: 6px; }
+.catalog-row { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 11px; border-bottom: 1px solid var(--line); }
+.catalog-row__main strong span { color: var(--muted); font-weight: 500; }
+.catalog-inline-form { display: flex; flex: 1; align-items: center; gap: 8px; }
+.catalog-inline-form input { width: min(100%, 300px); min-height: 34px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink); font-size: 10px; }
+.catalog-inline-form--tax { flex-wrap: wrap; }
+.catalog-inline-form--tax input { width: min(100%, 160px); }
+.catalog-inline-form--tax label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; }
+.catalog-empty { margin: 0; padding: 18px 8px; color: var(--faint); font-size: 10px; text-align: center; }
+.fiscal-export-form { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto; align-items: end; gap: 12px; }
+.fiscal-export-form .button { min-height: 38px; }
+.fiscal-status { display: inline-block; max-width: 230px; color: var(--success); font-size: 9px; overflow-wrap: anywhere; }
+.fiscal-history { display: grid; }
+.fiscal-history-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 3px; border-bottom: 1px solid var(--line); color: var(--ink-soft); font-size: 9px; }
+.fiscal-history-row strong { color: var(--ink); font-size: 10px; text-transform: capitalize; }
+.inv-tax-summary-error { grid-column: 1 / -1; color: var(--danger) !important; }
+
+@media (max-width: 760px) {
+  .team-role-layout { grid-template-columns: 1fr; gap: 18px; }
+  .team-permissions { grid-template-columns: 1fr; }
+  .catalog-toolbar { align-items: flex-start; flex-direction: column; }
+  .catalog-create-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .catalog-create-form .button { grid-column: 1 / -1; }
+  .fiscal-export-form { grid-template-columns: 1fr; }
+  .fiscal-history-row { align-items: flex-start; flex-direction: column; }
+}
+
+@media (max-width: 460px) {
+  .team-role-item, .catalog-row { align-items: flex-start; flex-direction: column; }
+  .catalog-inline-form { flex-wrap: wrap; }
+  .catalog-create-form { grid-template-columns: 1fr; }
+  .catalog-create-form .button { grid-column: auto; }
+}

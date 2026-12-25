@@ -26,11 +26,13 @@ O frontend abre em `http://localhost:3002`, sem partilhar a porta dos outros por
 ## Primeira etapa operacional
 
 - Painel com resumo de vendas, artigos, clientes e alertas de stock.
-- Catálogo: criar produtos/serviços, preços, impostos, stock inicial e imagem.
+- Catálogo: criar produtos/serviços, preços, impostos, stock inicial e imagem; gerir categorias, unidades e taxas de imposto em Cadastros.
 - Clientes: criar e pesquisar contactos com dados fiscais e prazos de pagamento. Empresas usam NIF de 10 dígitos; pessoas singulares usam o formato de identificação fiscal associado ao BI, como `82001819LA023`.
 - Inventário: consultar posição, movimentos e registar entradas ou ajustes.
 - Ponto de venda: selecionar artigos e cliente, cobrar por diferentes métodos ou registar venda a crédito. A API calcula os valores finais e movimenta o stock atomicamente.
-- Faturas: escolher cliente e artigos, emitir a fatura numa só ação (o stock controlado é atualizado na emissão) e descarregar o PDF. Se a emissão falhar após guardar, o rascunho fica disponível para nova tentativa.
+- Documentos comerciais: criar e emitir faturas, orçamentos e encomendas; converter documentos, gerar guias de remessa e notas de crédito/débito, anular documentos com motivo e descarregar PDFs.
+- Equipa e permissões: adicionar membros, atribuir papéis e gerir as permissões por empresa (administradores podem gerir outros administradores).
+- Fiscalidade: consultar documentos fiscais emitidos, gerar metadados de certificação, comunicar (simulação da API) e exportar SAF-T.
 
 Compras e verticais estão integrados no espaço operacional. A informação e as ações apresentadas respeitam o estado, os módulos e as permissões devolvidas pela API.
 

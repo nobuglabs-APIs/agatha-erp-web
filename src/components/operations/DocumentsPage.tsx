@@ -7,21 +7,48 @@ import { DocumentSheet } from './DocumentSheet';
 
 interface SalesDocument {
   id: string;
-  doc_type: 'invoice' | 'invoice_receipt';
+  doc_type: string;
   document_number: string | null;
   status: string;
   customer_name: string | null;
   customer_nif: string | null;
   issue_date: string | null;
   due_date: string | null;
+  valid_until: string | null;
   total_cents: number;
   paid_cents: number;
   balance_cents: number;
   created_at: string;
 }
 
-const paymentStatusNames: Record<string, string> = {
+type NewDocumentType = 'quote' | 'order' | 'invoice' | 'invoice_receipt' | 'delivery_note' | 'credit_note' | 'debit_note';
+
+interface EditableDocument extends SalesDocument {
+  customer_id: string | null;
+  notes: string | null;
+  discount_cents: number;
+  items: Array<{ product_id: string | null; quantity: number; discount_cents: number }>;
+}
+
+const documentTypeNames: Record<string, string> = {
+  quote: 'Orçamento',
+  order: 'Encomenda',
+  invoice: 'Fatura',
+  invoice_receipt: 'Fatura-recibo',
+  receipt: 'Recibo',
+  credit_note: 'Nota de crédito',
+  debit_note: 'Nota de débito',
+  delivery_note: 'Guia de remessa',
+};
+
+const documentStatusNames: Record<string, string> = {
   draft: 'Rascunho',
+  sent: 'Enviado',
+  accepted: 'Aceite',
+  confirmed: 'Confirmada',
+  partially_fulfilled: 'Parcialmente entregue',
+  fulfilled: 'Concluída',
+  converted: 'Convertido',
   issued: 'Emitida · por pagar',
   partially_paid: 'Parcialmente paga',
   paid: 'Paga',
@@ -40,9 +67,12 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [dueDate, setDueDate] = useState('');
+  const [validUntil, setValidUntil] = useState('');
+  const [documentType, setDocumentType] = useState<NewDocumentType>('invoice');
   const [notes, setNotes] = useState('');
   const [productSearch, setProductSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingDocumentId, setEditingDocumentId] = useState<string | null>(null);
   const [formDataLoading, setFormDataLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -54,14 +84,10 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
     setLoading(true);
     setError('');
     try {
-      const [invoices, invoiceReceipts] = await Promise.all([
-        request<Page<SalesDocument>>('/sales/documents?doc_type=invoice&page=1&per_page=100', { companyId }),
-        request<Page<SalesDocument>>('/sales/documents?doc_type=invoice_receipt&page=1&per_page=100', { companyId }),
-      ]);
-      setDocuments([...invoices.items, ...invoiceReceipts.items]
-        .sort((left, right) => right.created_at.localeCompare(left.created_at)));
+      const result = await request<Page<SalesDocument>>('/sales/documents?page=1&per_page=100', { companyId });
+      setDocuments(result.items.sort((left, right) => right.created_at.localeCompare(left.created_at)));
     } catch (reason) {
-      setError(getErrorMessage(reason, 'Não foi possível carregar as faturas.'));
+      setError(getErrorMessage(reason, 'Não foi possível carregar os documentos.'));
     } finally {
       setLoading(false);
     }
@@ -69,7 +95,7 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
 
   useEffect(() => { void loadDocuments(); }, [loadDocuments]);
 
-  async function loadFormData() {
+  async function loadFormData(): Promise<boolean> {
     setFormDataLoading(true);
     setError('');
     try {
@@ -79,23 +105,70 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
       ]);
       setCustomers(customerPage.items.filter((customer) => customer.is_active));
       setProducts(productPage.items.filter((product) => product.is_active));
+      return true;
     } catch (reason) {
-      setError(getErrorMessage(reason, 'Não foi possível preparar a emissão da fatura.'));
+      setError(getErrorMessage(reason, 'Não foi possível preparar o documento.'));
       setShowForm(false);
+      return false;
     } finally {
       setFormDataLoading(false);
     }
   }
 
   function openForm() {
+    setEditingDocumentId(null);
     setSelectedCustomerId('');
     setQuantities({});
     setDueDate('');
+    setValidUntil('');
+    setDocumentType('invoice');
     setNotes('');
     setProductSearch('');
     setNotice('');
     setShowForm(true);
     void loadFormData();
+  }
+
+  async function editDraft(document: SalesDocument) {
+    setEditingDocumentId(document.id);
+    setSelectedCustomerId('');
+    setQuantities({});
+    setDueDate('');
+    setValidUntil('');
+    setNotes('');
+    setDocumentType(document.doc_type as NewDocumentType);
+    setProductSearch('');
+    setNotice('');
+    setShowForm(true);
+    if (!await loadFormData()) {
+      setEditingDocumentId(null);
+      return;
+    }
+    try {
+      const detail = await request<EditableDocument>(`/sales/documents/${document.id}`, { companyId });
+      const hasUnsupportedLines = detail.items.some((item) => item.discount_cents > 0
+        || item.product_id === null
+        || !products.some((product) => product.id === item.product_id));
+      if (detail.discount_cents > 0 || hasUnsupportedLines) {
+        setError('Este rascunho contém linhas manuais, produtos inativos ou descontos que esta edição não pode preservar. O documento original foi mantido sem alterações.');
+        setShowForm(false);
+        setEditingDocumentId(null);
+        return;
+      }
+      setSelectedCustomerId(detail.customer_id || '');
+      setDueDate(detail.due_date || '');
+      setValidUntil(detail.valid_until || '');
+      setNotes(detail.notes || '');
+      const draftQuantities: Record<string, number> = {};
+      for (const item of detail.items) {
+        if (item.product_id) draftQuantities[item.product_id] = item.quantity;
+      }
+      setQuantities(draftQuantities);
+    } catch (reason) {
+      setError(getErrorMessage(reason, 'Não foi possível abrir o rascunho para edição.'));
+      setShowForm(false);
+      setEditingDocumentId(null);
+    }
   }
 
   const selectedProducts = useMemo(
@@ -118,23 +191,51 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
   const canCreate = Boolean(selectedCustomerId)
     && selectedProducts.length > 0
     && selectedProducts.every((product) => quantities[product.id] <= 1_000_000)
-    && selectedProducts.every((product) => !product.track_stock || product.stock_quantity >= quantities[product.id]);
+    && (!['invoice', 'invoice_receipt'].includes(documentType)
+      || selectedProducts.every((product) => !product.track_stock || product.stock_quantity >= quantities[product.id]));
 
-  async function createInvoice(event: FormEvent<HTMLFormElement>) {
+  async function createDocument(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canCreate) return;
     setBusy(true);
     setError('');
     setNotice('');
     try {
+      if (editingDocumentId) {
+        await request<EditableDocument>(`/sales/documents/${editingDocumentId}`, {
+          method: 'PUT',
+          companyId,
+          body: {
+            customer_id: selectedCustomerId,
+            due_date: documentType === 'invoice' || documentType === 'invoice_receipt' ? dueDate || null : null,
+            valid_until: documentType === 'quote' ? validUntil || null : null,
+            notes: notes.trim() || null,
+            discount_cents: 0,
+            items: selectedProducts.map((product) => ({
+              product_id: product.id,
+              description: null,
+              quantity: quantities[product.id],
+              unit_price_cents: null,
+              discount_cents: 0,
+              tax_rate_bp: null,
+              unit_symbol: null,
+            })),
+          },
+        });
+        setShowForm(false);
+        setEditingDocumentId(null);
+        setNotice(`${documentTypeNames[documentType]} atualizado. Emita-o na lista quando estiver pronto.`);
+        await loadDocuments();
+        return;
+      }
       const draft = await request<SalesDocument>('/sales/documents', {
         method: 'POST',
         companyId,
         body: {
-          doc_type: 'invoice',
+          doc_type: documentType,
           customer_id: selectedCustomerId,
-          due_date: dueDate || null,
-          valid_until: null,
+          due_date: documentType === 'invoice' || documentType === 'invoice_receipt' ? dueDate || null : null,
+          valid_until: documentType === 'quote' ? validUntil || null : null,
           notes: notes.trim() || null,
           discount_cents: 0,
           items: selectedProducts.map((product) => ({
@@ -152,31 +253,36 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
       setSelectedCustomerId('');
       setQuantities({});
       setDueDate('');
+      setValidUntil('');
       setNotes('');
       setProductSearch('');
       let issueError = '';
-      try {
-        const issued = await request<SalesDocument>(`/sales/documents/${draft.id}/issue`, {
-          method: 'POST',
-          companyId,
-        });
-        setSheetDocumentId(issued.id);
-        setNotice(`Fatura ${issued.document_number || ''} emitida com sucesso.`);
-      } catch (reason) {
-        issueError = `O rascunho foi guardado, mas não foi possível emitir a fatura: ${getErrorMessage(reason, 'verifique o stock e tente novamente na lista.')}`;
+      if (documentType === 'invoice' || documentType === 'invoice_receipt') {
+        try {
+          const issued = await request<SalesDocument>(`/sales/documents/${draft.id}/issue`, {
+            method: 'POST',
+            companyId,
+          });
+          setSheetDocumentId(issued.id);
+          setNotice(`${documentTypeNames[issued.doc_type]} ${issued.document_number || ''} emitida com sucesso.`);
+        } catch (reason) {
+          issueError = `O rascunho foi guardado, mas não foi possível emitir: ${getErrorMessage(reason, 'verifique o stock e tente novamente na lista.')}`;
+        }
+      } else {
+        setNotice(`${documentTypeNames[documentType]} criado como rascunho. Emita-o na lista para avançar o fluxo.`);
       }
       await loadDocuments();
       if (issueError) setError(issueError);
     } catch (reason) {
-      setError(getErrorMessage(reason, 'Não foi possível criar o rascunho da fatura.'));
+      setError(getErrorMessage(reason, 'Não foi possível criar o rascunho do documento.'));
     } finally {
       setBusy(false);
     }
   }
 
-  async function issueInvoice(document: SalesDocument) {
+  async function issueDocument(document: SalesDocument) {
     const confirmed = window.confirm(
-      'Ao emitir, a fatura recebe um número fiscal e os produtos controlados por stock são descontados. Confirmar emissão?',
+      `Ao emitir ${documentTypeNames[document.doc_type] || 'o documento'}, a API avança o estado do fluxo e pode atualizar o stock. Confirmar?`,
     );
     if (!confirmed) return;
     setBusy(true);
@@ -184,14 +290,82 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
     setNotice('');
     try {
       await request<SalesDocument>(`/sales/documents/${document.id}/issue`, { method: 'POST', companyId });
-      setNotice('Fatura emitida com sucesso. Reveja o documento e imprima.');
+      setNotice(`${documentTypeNames[document.doc_type] || 'Documento'} emitido com sucesso.`);
       setSheetDocumentId(document.id);
       await loadDocuments();
     } catch (reason) {
-      setError(getErrorMessage(reason, 'Não foi possível emitir a fatura.'));
+      setError(getErrorMessage(reason, 'Não foi possível emitir o documento.'));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function runDocumentAction(path: string, body: unknown, successMessage: string) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await request<SalesDocument>(path, { method: 'POST', companyId, body });
+      setNotice(successMessage);
+      await loadDocuments();
+    } catch (reason) {
+      setError(getErrorMessage(reason, 'A API não conseguiu concluir a operação.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function convertDocument(document: SalesDocument, targetType: 'order' | 'invoice') {
+    const targetName = documentTypeNames[targetType].toLocaleLowerCase();
+    if (!window.confirm(`Criar ${targetName} a partir de ${documentTypeNames[document.doc_type]?.toLocaleLowerCase() || 'este documento'}? O novo documento ficará como rascunho.`)) return;
+    void runDocumentAction(
+      `/sales/documents/${document.id}/convert`,
+      { target_doc_type: targetType },
+      `${documentTypeNames[targetType]} criado como rascunho.`,
+    );
+  }
+
+  function createDeliveryNote(document: SalesDocument) {
+    if (!window.confirm(`Criar guia de remessa a partir de ${documentTypeNames[document.doc_type]?.toLocaleLowerCase() || 'este documento'}?`)) return;
+    void runDocumentAction(
+      `/sales/documents/${document.id}/delivery-note`,
+      undefined,
+      'Guia de remessa criada como rascunho.',
+    );
+  }
+
+  function createCreditNote(document: SalesDocument) {
+    const reason = window.prompt('Indique o motivo da nota de crédito (mínimo 3 caracteres):')?.trim();
+    if (!reason || reason.length < 3) return;
+    const returnStock = window.confirm('Repor ao stock os artigos devolvidos? Escolha Cancelar para não repor stock.');
+    if (!window.confirm(`A nota de crédito será integral (${money(document.total_cents)}). Confirmar criação?`)) return;
+    void runDocumentAction(
+      `/sales/documents/${document.id}/credit-note`,
+      { reason, return_stock: returnStock },
+      'Nota de crédito integral criada como rascunho.',
+    );
+  }
+
+  function createDebitNote(document: SalesDocument) {
+    const reason = window.prompt('Indique o motivo da nota de débito (mínimo 3 caracteres):')?.trim();
+    if (!reason || reason.length < 3) return;
+    if (!window.confirm(`Sem linhas de correção, a API copia a fatura integral (${money(document.total_cents)}). Confirmar a criação da nota integral?`)) return;
+    void runDocumentAction(
+      `/sales/documents/${document.id}/debit-note`,
+      { reason, items: [] },
+      'Nota de débito integral criada como rascunho.',
+    );
+  }
+
+  function cancelDocument(document: SalesDocument) {
+    const reason = window.prompt('Indique o motivo da anulação (3 a 500 caracteres):')?.trim();
+    if (!reason || reason.length < 3 || reason.length > 500) return;
+    if (!window.confirm(`Anular ${documentTypeNames[document.doc_type]?.toLocaleLowerCase() || 'documento'}? A API pode repor o stock e esta ação não pode ser desfeita.`)) return;
+    void runDocumentAction(
+      `/sales/documents/${document.id}/cancel`,
+      { reason },
+      'Documento anulado.',
+    );
   }
 
   async function downloadPdf(document: SalesDocument) {
@@ -219,9 +393,9 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
   return (
     <div className="ops-page">
       <div className="ops-page-heading">
-        <div><span className="eyebrow">DOCUMENTOS COMERCIAIS</span><h1>Faturas</h1><p>Emita faturas e descarregue os respetivos documentos.</p></div>
+        <div><span className="eyebrow">DOCUMENTOS COMERCIAIS</span><h1>Documentos</h1><p>Gira orçamentos, encomendas, faturas, guias de remessa e notas fiscais.</p></div>
         <button className="button button--primary" type="button" onClick={openForm} disabled={formDataLoading}>
-          {formDataLoading ? 'A preparar…' : <><span>＋</span> Nova fatura</>}
+          {formDataLoading ? 'A preparar…' : <><span>＋</span> Novo documento</>}
         </button>
       </div>
       {error && <div className="ops-alert ops-alert--error" role="alert">{error}</div>}
@@ -230,19 +404,34 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
       {showForm && (
         <section className="ops-card ops-form-card">
           <div className="ops-card-heading">
-            <div><h2>Nova fatura</h2><p>Escolha o cliente e os artigos. O stock é atualizado ao emitir.</p></div>
+            <div><h2>{editingDocumentId ? `Editar ${documentTypeNames[documentType]?.toLocaleLowerCase() || 'rascunho'}` : 'Novo documento'}</h2><p>Orçamentos e encomendas ficam em rascunho; as faturas são emitidas após a criação.</p></div>
             <button type="button" className="ops-close" aria-label="Fechar" onClick={() => setShowForm(false)}>×</button>
           </div>
           {formDataLoading ? <div className="ops-loading"><span className="loading-dot" />A carregar clientes e produtos…</div> : (
-            <form className="ops-form-grid" onSubmit={(event) => void createInvoice(event)}>
+            <form className="ops-form-grid" onSubmit={(event) => void createDocument(event)}>
+              <label className="ops-field"><span>Tipo de documento</span>
+                <select value={documentType} disabled={Boolean(editingDocumentId)} onChange={(event) => setDocumentType(event.target.value as NewDocumentType)}>
+                  <option value="invoice">Fatura</option>
+                  <option value="invoice_receipt">Fatura-recibo</option>
+                  <option value="quote">Orçamento</option>
+                  <option value="order">Encomenda</option>
+                  {['delivery_note', 'credit_note', 'debit_note'].includes(documentType)
+                    && <option value={documentType}>{documentTypeNames[documentType]}</option>}
+                </select>
+              </label>
               <label className="ops-field ops-field--wide"><span>Cliente</span>
                 <select required value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)}>
                   <option value="">Selecione o cliente</option>
                   {customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.trade_name || customer.name}{customer.nif ? ` · ${customer.nif}` : ' · sem NIF'}</option>)}
                 </select>
               </label>
-              {!customers.length && <p className="ops-form-help ops-field--wide">Ainda não há clientes ativos. Registe um cliente para associar à fatura; o NIF é opcional.</p>}
-              <label className="ops-field"><span>Vencimento (opcional)</span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
+              {!customers.length && <p className="ops-form-help ops-field--wide">Ainda não há clientes ativos. Registe um cliente para associar ao documento; o NIF é opcional.</p>}
+              {(documentType === 'invoice' || documentType === 'invoice_receipt') && (
+                <label className="ops-field"><span>Vencimento (opcional)</span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>
+              )}
+              {documentType === 'quote' && (
+                <label className="ops-field"><span>Orçamento válido até (opcional)</span><input type="date" value={validUntil} onChange={(event) => setValidUntil(event.target.value)} /></label>
+              )}
               <div className="ops-field ops-field--wide">
                 <span>Artigos</span>
                 <input
@@ -254,14 +443,15 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
                 <div className="document-product-list">
                   {visibleProducts.map((product) => {
                     const quantity = quantities[product.id] || 0;
-                    const unavailable = product.track_stock && product.stock_quantity === 0;
+                    const checksStock = documentType === 'invoice' || documentType === 'invoice_receipt';
+                    const unavailable = checksStock && product.track_stock && product.stock_quantity === 0;
                     return (
                       <div className="document-product" key={product.id}>
                         <span><strong>{product.name}</strong><small>{money(product.unit_price_cents)}{product.track_stock ? ` · ${product.stock_quantity} em stock` : product.product_type === 'service' ? ' · Serviço' : ' · Sem controlo de stock'}</small></span>
                         <div className="document-product__stepper">
                           <button aria-label={`Diminuir ${product.name}`} disabled={quantity < 1 || busy} onClick={() => setQuantities((current) => ({ ...current, [product.id]: quantity - 1 }))} type="button">−</button>
                           <output aria-label={`Quantidade de ${product.name}`}>{quantity}</output>
-                          <button aria-label={`Aumentar ${product.name}`} disabled={unavailable || busy || (product.track_stock && quantity >= product.stock_quantity) || quantity >= 1_000_000} onClick={() => setQuantities((current) => ({ ...current, [product.id]: quantity + 1 }))} type="button">＋</button>
+                          <button aria-label={`Aumentar ${product.name}`} disabled={unavailable || busy || (checksStock && product.track_stock && quantity >= product.stock_quantity) || quantity >= 1_000_000} onClick={() => setQuantities((current) => ({ ...current, [product.id]: quantity + 1 }))} type="button">＋</button>
                         </div>
                       </div>
                     );
@@ -270,14 +460,26 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
                 </div>
               </div>
               <label className="ops-field ops-field--wide"><span>Observações (opcional)</span><textarea rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
-              {selectedProducts.some((product) => product.track_stock && quantities[product.id] > product.stock_quantity) && (
+              {(documentType === 'invoice' || documentType === 'invoice_receipt') && selectedProducts.some((product) => product.track_stock && quantities[product.id] > product.stock_quantity) && (
                 <p className="ops-form-help ops-field--wide">A quantidade indicada ultrapassa o stock disponível.</p>
               )}
               <div className="document-invoice-total ops-field--wide"><span>Total com impostos</span><strong>{money(invoiceTotal)}</strong></div>
-              <p className="document-stock-note ops-field--wide">Ao emitir, a fatura recebe número fiscal e os artigos controlados são descontados do stock.</p>
+              <p className="document-stock-note ops-field--wide">
+                {documentType === 'quote'
+                  ? 'Emita o orçamento para o enviar; depois poderá convertê-lo numa encomenda ou fatura.'
+                  : documentType === 'order'
+                    ? 'Emita a encomenda para a confirmar; poderá depois criar uma guia de remessa ou fatura.'
+                    : 'Ao emitir, a fatura recebe número fiscal e os artigos controlados são descontados do stock.'}
+              </p>
               <div className="ops-form-actions">
                 <button type="button" className="button button--secondary" onClick={() => setShowForm(false)}>Cancelar</button>
-                <button type="submit" className="button button--primary" disabled={!canCreate || busy}>{busy ? 'A emitir…' : 'Emitir fatura'}</button>
+                <button type="submit" className="button button--primary" disabled={!canCreate || busy}>
+                  {busy ? 'A guardar…' : editingDocumentId
+                    ? 'Guardar alterações'
+                    : documentType === 'quote' || documentType === 'order'
+                      ? `Criar ${documentTypeNames[documentType].toLocaleLowerCase()}`
+                      : 'Criar e emitir fatura'}
+                </button>
               </div>
             </form>
           )}
@@ -286,29 +488,47 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
 
       <section className="ops-card">
         <div className="ops-card-heading">
-        <div><h2>Faturas</h2><p>{documents.length} documentos na lista</p></div>
-          <button type="button" className="ops-icon-button" aria-label="Atualizar faturas" onClick={() => void loadDocuments()}>↻</button>
+          <div><h2>Documentos da empresa</h2><p>{documents.length} documentos na lista</p></div>
+          <button type="button" className="ops-icon-button" aria-label="Atualizar documentos" onClick={() => void loadDocuments()}>↻</button>
         </div>
-        {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar faturas…</div> : (
+        {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar documentos…</div> : (
           <div className="ops-table-wrap">
             <table className="ops-table">
               <thead><tr><th>Documento</th><th>Cliente</th><th>Data</th><th>Estado</th><th>Total</th><th /></tr></thead>
               <tbody>
                 {documents.map((document) => (
                   <tr key={document.id}>
-                    <td><strong>{document.document_number || 'Rascunho'}</strong><small>{document.doc_type === 'invoice_receipt' ? 'Fatura-recibo' : 'Fatura'}</small></td>
+                    <td><strong>{document.document_number || 'Rascunho'}</strong><small>{documentTypeNames[document.doc_type] || document.doc_type}</small></td>
                     <td>{document.customer_name || '—'}{document.customer_nif && <small>NIF {document.customer_nif}</small>}</td>
                     <td>{documentDate(document.issue_date)}</td>
-                    <td><span className={`ops-sale-status ops-sale-status--${document.status === 'paid' ? 'paid' : document.status === 'issued' || document.status === 'partially_paid' ? 'unpaid' : 'cancelled'}`}>{paymentStatusNames[document.status] || document.status}</span></td>
+                    <td><span className={`ops-sale-status ops-sale-status--${document.status === 'paid' ? 'paid' : ['issued', 'partially_paid', 'sent', 'accepted', 'confirmed', 'partially_fulfilled'].includes(document.status) ? 'unpaid' : 'cancelled'}`}>{documentStatusNames[document.status] || document.status}</span></td>
                     <td><strong>{money(document.total_cents)}</strong>{document.balance_cents > 0 && <small>Em falta {money(document.balance_cents)}</small>}</td>
-                    <td><span className="document-row-actions">
-                      {document.status === 'draft' && <button type="button" className="button button--primary document-action" disabled={busy} onClick={() => void issueInvoice(document)}>Emitir</button>}
-                      <button type="button" className="button button--secondary document-action" onClick={() => setSheetDocumentId(document.id)}>Ver</button>
-                      <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => void downloadPdf(document)}>PDF</button>
-                    </span></td>
+                    <td>
+                      <span className="document-row-actions">
+                        {document.status === 'draft' && <button type="button" className="button button--primary document-action" disabled={busy} onClick={() => void issueDocument(document)}>Emitir</button>}
+                        {document.status === 'draft' && <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => void editDraft(document)}>Editar rascunho</button>}
+                        {document.doc_type === 'quote' && ['sent', 'accepted'].includes(document.status) && <>
+                          <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => convertDocument(document, 'order')}>Converter em encomenda</button>
+                          <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => convertDocument(document, 'invoice')}>Converter em fatura</button>
+                        </>}
+                        {document.doc_type === 'order' && ['confirmed', 'partially_fulfilled'].includes(document.status) && <>
+                          <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => createDeliveryNote(document)}>Criar guia de remessa</button>
+                          <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => convertDocument(document, 'invoice')}>Converter em fatura</button>
+                        </>}
+                        {document.doc_type === 'delivery_note' && document.status === 'issued' && <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => convertDocument(document, 'invoice')}>Faturar guia</button>}
+                        {['invoice', 'invoice_receipt'].includes(document.doc_type) && ['issued', 'partially_paid', 'paid'].includes(document.status) && <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => createDeliveryNote(document)}>Criar guia de remessa</button>}
+                        {document.doc_type === 'invoice' && ['issued', 'partially_paid', 'paid'].includes(document.status) && <>
+                          <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => createCreditNote(document)}>Nota de crédito integral</button>
+                          <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => createDebitNote(document)}>Nota de débito integral</button>
+                        </>}
+                        {document.status !== 'cancelled' && !['converted', 'fulfilled'].includes(document.status) && document.doc_type !== 'receipt' && <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => cancelDocument(document)}>Anular</button>}
+                        <button type="button" className="button button--secondary document-action" onClick={() => setSheetDocumentId(document.id)}>Ver</button>
+                        {document.document_number && <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => void downloadPdf(document)}>PDF</button>}
+                      </span>
+                    </td>
                   </tr>
                 ))}
-                {!documents.length && <tr><td className="ops-table-empty" colSpan={6}>Ainda não existem faturas. Emita a primeira para começar.</td></tr>}
+                {!documents.length && <tr><td className="ops-table-empty" colSpan={6}>Ainda não existem documentos. Crie o primeiro para começar.</td></tr>}
               </tbody>
             </table>
           </div>

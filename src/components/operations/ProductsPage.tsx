@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { mediaUrl, request, upload } from '../../api/client';
-import type { Product } from './shared';
+import type { Product, ProductCategory, ProductTax, ProductUnit } from './shared';
 import { getErrorMessage, listPage, money, productPayload } from './shared';
 
 export function ProductsPage({ companyId }: { companyId: string }) {
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<ProductCategory[]>([]);
+  const [units, setUnits] = useState<ProductUnit[]>([]);
+  const [taxes, setTaxes] = useState<ProductTax[]>([]);
   const [query, setQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [referencesLoading, setReferencesLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [selectedTaxId, setSelectedTaxId] = useState('');
 
   const loadProducts = useCallback(async (search = query) => {
     setLoading(true);
@@ -27,6 +32,28 @@ export function ProductsPage({ companyId }: { companyId: string }) {
   }, [companyId, query]);
 
   useEffect(() => { void loadProducts(); }, [loadProducts]);
+
+  useEffect(() => {
+    let active = true;
+    setReferencesLoading(true);
+    Promise.all([
+      listPage<ProductCategory>('/product-categories', companyId),
+      listPage<ProductUnit>('/units', companyId),
+      listPage<ProductTax>('/taxes', companyId),
+    ]).then(([categoryPage, unitPage, taxPage]) => {
+      if (!active) return;
+      setCategories(categoryPage.items);
+      setUnits(unitPage.items);
+      setTaxes(taxPage.items);
+      const defaultTax = taxPage.items.find((tax) => tax.is_default);
+      if (defaultTax) setSelectedTaxId(defaultTax.id);
+    }).catch((reason: unknown) => {
+      if (active) setError(getErrorMessage(reason, 'Não foi possível carregar categorias, unidades e impostos.'));
+    }).finally(() => {
+      if (active) setReferencesLoading(false);
+    });
+    return () => { active = false; };
+  }, [companyId]);
 
   async function createProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,7 +86,7 @@ export function ProductsPage({ companyId }: { companyId: string }) {
     <div className="ops-page">
       <div className="ops-page-heading">
         <div><span className="eyebrow">CATÁLOGO DA EMPRESA</span><h1>Produtos</h1><p>Organize artigos e serviços, preços e níveis de stock.</p></div>
-        <button className="button button--primary" type="button" onClick={() => setShowForm((value) => !value)}><span>＋</span> Adicionar produto</button>
+        <button className="button button--primary" type="button" disabled={referencesLoading} onClick={() => setShowForm((value) => !value)}><span>＋</span> {referencesLoading ? 'A carregar cadastros…' : 'Adicionar produto'}</button>
       </div>
       {error && <div className="ops-alert ops-alert--error" role="alert">{error}</div>}
       {notice && <div className="ops-alert ops-alert--success" role="status">{notice}</div>}
@@ -70,9 +97,17 @@ export function ProductsPage({ companyId }: { companyId: string }) {
             <label className="ops-field"><span>Nome do produto</span><input name="name" required maxLength={200} placeholder="Ex.: Água mineral 1,5 L" /></label>
             <label className="ops-field"><span>Referência / SKU</span><input name="sku" required maxLength={64} placeholder="Ex.: AGUA-001" /></label>
             <label className="ops-field"><span>Tipo</span><select name="product_type"><option value="goods">Produto com stock</option><option value="service">Serviço</option></select></label>
+            <label className="ops-field"><span>Categoria</span><select name="category_id" defaultValue=""><option value="">Sem categoria</option>{categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label>
+            <label className="ops-field"><span>Unidade de medida</span><select name="unit_id" defaultValue=""><option value="">Sem unidade</option>{units.map((unit) => <option value={unit.id} key={unit.id}>{unit.name} ({unit.symbol})</option>)}</select></label>
             <label className="ops-field"><span>Preço de venda (Kz)</span><input name="price" type="number" min="0" step="0.01" required placeholder="0,00" /></label>
             <label className="ops-field"><span>Custo (Kz)</span><input name="cost" type="number" min="0" step="0.01" defaultValue="0" /></label>
-            <label className="ops-field"><span>Imposto (%)</span><input name="tax" type="number" min="0" max="100" step="0.01" defaultValue="0" /></label>
+            <label className="ops-field"><span>Imposto</span>
+              <select name="tax_id" value={selectedTaxId} onChange={(event) => setSelectedTaxId(event.target.value)}>
+                <option value="">Sem imposto</option>
+                {taxes.map((tax) => <option value={tax.id} key={tax.id}>{tax.code} · {tax.name} ({(tax.rate_bp / 100).toLocaleString('pt-AO')}%)</option>)}
+              </select>
+              <input name="tax_rate_bp" type="hidden" value={taxes.find((tax) => tax.id === selectedTaxId)?.rate_bp || 0} />
+            </label>
             <label className="ops-field"><span>Stock inicial</span><input name="stock" type="number" min="0" step="1" defaultValue="0" /></label>
             <label className="ops-field"><span>Alerta de stock mínimo</span><input name="minimum" type="number" min="0" step="1" defaultValue="0" /></label>
             <label className="ops-field"><span>Código de barras</span><input name="barcode" maxLength={64} placeholder="Opcional" /></label>
