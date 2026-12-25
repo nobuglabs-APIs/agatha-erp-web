@@ -11,11 +11,37 @@ export interface Product {
   unit_price_cents: number;
   cost_price_cents: number;
   tax_rate_bp: number;
+  category_id?: string | null;
+  unit_id?: string | null;
+  tax_id?: string | null;
   track_stock: boolean;
   stock_quantity: number;
   min_stock: number;
   is_active: boolean;
   image_url: string | null;
+}
+
+export interface ProductCategory {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  is_active: boolean;
+}
+
+export interface ProductUnit {
+  id: string;
+  name: string;
+  symbol: string;
+  is_active: boolean;
+}
+
+export interface ProductTax {
+  id: string;
+  code: string;
+  name: string;
+  rate_bp: number;
+  is_default: boolean;
+  is_active: boolean;
 }
 
 export interface Customer {
@@ -123,14 +149,14 @@ export function productPayload(form: FormData) {
     sku: String(form.get('sku') || '').trim(),
     name: String(form.get('name') || '').trim(),
     description: String(form.get('description') || '').trim() || null,
-    category_id: null,
-    unit_id: null,
-    tax_id: null,
+    category_id: String(form.get('category_id') || '') || null,
+    unit_id: String(form.get('unit_id') || '') || null,
+    tax_id: String(form.get('tax_id') || '') || null,
     barcode: String(form.get('barcode') || '').trim() || null,
     product_type: productType,
     unit_price_cents: Math.round(Number(form.get('price') || 0) * 100),
     cost_price_cents: Math.round(Number(form.get('cost') || 0) * 100),
-    tax_rate_bp: Math.round(Number(form.get('tax') || 0) * 100),
+    tax_rate_bp: Math.round(Number(form.get('tax_rate_bp') || 0)),
     track_stock: productType === 'goods',
     min_stock: Math.round(Number(form.get('minimum') || 0)),
     initial_stock: productType === 'goods' ? Math.round(Number(form.get('stock') || 0)) : 0,

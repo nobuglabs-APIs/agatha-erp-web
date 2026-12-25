@@ -26,6 +26,13 @@ export interface SalesDocumentPayment {
   reference: string | null;
 }
 
+interface SalesDocumentTaxSummary {
+  tax_rate_bp: number;
+  taxable_cents: number;
+  tax_cents: number;
+  total_cents: number;
+}
+
 export interface SalesDocumentDetail {
   id: string;
   doc_type: string;
@@ -36,6 +43,7 @@ export interface SalesDocumentDetail {
   customer_address: string | null;
   issue_date: string | null;
   due_date: string | null;
+  valid_until: string | null;
   notes: string | null;
   subtotal_cents: number;
   discount_cents: number;
@@ -44,6 +52,7 @@ export interface SalesDocumentDetail {
   paid_cents: number;
   balance_cents: number;
   cancel_reason: string | null;
+  cancelled_at: string | null;
   issued_at: string | null;
   items: SalesDocumentLine[];
   payments: SalesDocumentPayment[];
@@ -62,6 +71,12 @@ const typeLabels: Record<string, string> = {
 
 const statusLabels: Record<string, string> = {
   draft: 'Rascunho',
+  sent: 'Enviado',
+  accepted: 'Aceite',
+  confirmed: 'Confirmada',
+  partially_fulfilled: 'Parcialmente entregue',
+  fulfilled: 'Concluída',
+  converted: 'Convertido',
   issued: 'Emitida',
   partially_paid: 'Parcialmente paga',
   paid: 'Paga',
@@ -95,17 +110,6 @@ function formatDay(value: string | null): string {
   return new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-AO');
 }
 
-function groupTaxes(lines: SalesDocumentLine[]) {
-  const grouped = new Map<number, { rate: number; base: number; tax: number }>();
-  for (const line of lines) {
-    const row = grouped.get(line.tax_rate_bp) ?? { rate: line.tax_rate_bp, base: 0, tax: 0 };
-    row.base += line.line_subtotal_cents;
-    row.tax += line.line_tax_cents;
-    grouped.set(line.tax_rate_bp, row);
-  }
-  return [...grouped.values()].sort((left, right) => right.rate - left.rate);
-}
-
 /**
  * Folha A4 de um documento comercial. Busca o documento e o emitente por ID,
  * para que qualquer lista possa abrir a fatura com uma única chamada ao estado.
@@ -122,6 +126,8 @@ export function DocumentSheet({
   const [document, setDocument] = useState<SalesDocumentDetail | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [error, setError] = useState('');
+  const [taxSummary, setTaxSummary] = useState<SalesDocumentTaxSummary[]>([]);
+  const [taxSummaryError, setTaxSummaryError] = useState('');
   const [downloading, setDownloading] = useState(false);
 
   const load = useCallback(async () => {
@@ -133,6 +139,13 @@ export function DocumentSheet({
       ]);
       setDocument(detail);
       setCompany(currentCompany);
+      setTaxSummaryError('');
+      try {
+        setTaxSummary(await request<SalesDocumentTaxSummary[]>(`/sales/documents/${documentId}/tax-summary`, { companyId }));
+      } catch (reason) {
+        setTaxSummary([]);
+        setTaxSummaryError(getErrorMessage(reason, 'Resumo fiscal indisponível.'));
+      }
     } catch (reason) {
       setError(getErrorMessage(reason, 'Não foi possível abrir o documento.'));
     }
@@ -241,7 +254,8 @@ export function DocumentSheet({
                 <small>Datas</small>
                 <span>Emissão {formatDay(document.issue_date)}</span>
                 <span>Vencimento {formatDay(document.due_date)}</span>
-                {cancelled && <span>Anulada em {formatDay(document.issued_at)}</span>}
+                {document.valid_until && <span>Válido até {formatDay(document.valid_until)}</span>}
+                {cancelled && <span>Anulada em {document.cancelled_at ? formatDay(document.cancelled_at) : '—'}</span>}
               </div>
             </section>
 
@@ -292,12 +306,13 @@ export function DocumentSheet({
                 {document.items.length > 0 && (
                   <>
                     <small>Resumo de imposto</small>
-                    {groupTaxes(document.items).map((row) => (
-                      <span key={row.rate}>
-                        <span>Base {formatRate(row.rate)} · {money(row.base)}</span>
-                        <span>{money(row.tax)}</span>
+                    {taxSummary.map((row) => (
+                      <span key={row.tax_rate_bp}>
+                        <span>Base {formatRate(row.tax_rate_bp)} · {money(row.taxable_cents)}</span>
+                        <span>{money(row.tax_cents)}</span>
                       </span>
                     ))}
+                    {taxSummaryError && <span className="inv-tax-summary-error">{taxSummaryError}</span>}
                   </>
                 )}
               </div>
@@ -317,7 +332,9 @@ export function DocumentSheet({
             <footer className="inv-foot">
               <div className="inv-foot__integrity">
                 <Icon name="check" size={13} />
-                <span>Documento processado por software certificado</span>
+                <span>{['invoice', 'invoice_receipt', 'receipt', 'credit_note', 'debit_note'].includes(document.doc_type)
+                  ? 'Documento fiscal registado no Ágata ERP'
+                  : 'Documento comercial registado no Ágata ERP'}</span>
                 <code>{document.document_number || 'SEM NÚMERO FISCAL'}</code>
               </div>
               <p>Ágata ERP · Nobug Labs{company?.email ? ` · ${company.email}` : ''}</p>

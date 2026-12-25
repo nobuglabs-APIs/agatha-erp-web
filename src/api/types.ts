@@ -155,3 +155,20 @@ export interface CompanyFeatures {
   }>;
   capabilities: string[];
 }
+
+export interface CompanyRole {
+  id: string;
+  name: string;
+  permissions: string[];
+  created_at: string;
+}
+
+export interface TeamMember {
+  user_id: string;
+  email: string;
+  full_name: string;
+  role_id: string | null;
+  role_name: string | null;
+  is_admin: boolean;
+  is_active: boolean;
+}

@@ -17,6 +17,9 @@ import { ReceivablesPage } from './operations/ReceivablesPage';
 import { SalesPage } from './operations/SalesPage';
 import { StockPage } from './operations/StockPage';
 import { SettingsPage } from './operations/SettingsPage';
+import { TeamPage } from './operations/TeamPage';
+import { CatalogPage } from './operations/CatalogPage';
+import { FiscalPage } from './operations/FiscalPage';
 import { VerticalWorkspaceHeader } from '../verticals/VerticalWorkspaceHeader';
 
 type View = string;
@@ -29,7 +32,7 @@ type NavigationItem = {
   section: 'primary' | 'finance' | 'vertical' | 'management';
 };
 
-const coreNavigation: Array<{ id: View; label: string; icon: IconName; module: string; section: 'primary' | 'finance' }> = [
+const coreNavigation: Array<{ id: View; label: string; icon: IconName; module: string; section: 'primary' | 'finance' | 'management' }> = [
   { id: 'overview', label: 'Visão geral', icon: 'home', module: 'reports', section: 'primary' },
   { id: 'sales', label: 'Vendas', icon: 'trend', module: 'sales', section: 'primary' },
   { id: 'products', label: 'Produtos', icon: 'package', module: 'inventory', section: 'primary' },
@@ -39,6 +42,7 @@ const coreNavigation: Array<{ id: View; label: string; icon: IconName; module: s
   { id: 'receivables', label: 'A receber', icon: 'wallet', module: 'sales', section: 'finance' },
   { id: 'purchases', label: 'Compras', icon: 'bag', module: 'purchases', section: 'finance' },
   { id: 'cash', label: 'Caixa', icon: 'banknote', module: 'sales', section: 'finance' },
+  { id: 'fiscal', label: 'Fiscalidade', icon: 'invoice', module: 'fiscal', section: 'finance' },
 ];
 
 export function OperationalWorkspace({
@@ -154,7 +158,11 @@ export function OperationalWorkspace({
         section: 'vertical',
       });
     }
+    if (!features || features.core_modules.includes('inventory')) {
+      items.push({ id: 'catalog', label: 'Cadastros', icon: 'package', module: '', section: 'management' });
+    }
     if (canManageBilling) {
+      items.push({ id: 'team', label: 'Equipa e permissões', icon: 'users', module: '', section: 'management' });
       items.push({ id: 'settings', label: 'Configurações', icon: 'grid', module: '', section: 'management' });
     }
     return items;
@@ -328,6 +336,9 @@ export function OperationalWorkspace({
           {view === 'cash' && <CashRegisterPage key={`cash-${refreshKey}`} companyId={companyId} />}
           {view === 'customers' && <CustomersPage key={`customers-${refreshKey}`} companyId={companyId} />}
           {view === 'stock' && <StockPage key={`stock-${refreshKey}`} companyId={companyId} />}
+          {view === 'catalog' && <CatalogPage key={`catalog-${refreshKey}`} companyId={companyId} />}
+          {view === 'fiscal' && <FiscalPage key={`fiscal-${refreshKey}`} companyId={companyId} />}
+          {view === 'team' && canManageBilling && <TeamPage key={`team-${refreshKey}`} companyId={companyId} />}
           {view === 'sales' && <SalesPage key={`sales-${refreshKey}`} companyId={companyId} />}
           {view === 'settings' && (
             <SettingsPage
