@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+﻿import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import type { Tab } from './types';
 import { money } from '../../components/operations/shared';
@@ -37,28 +37,31 @@ export function RestaurantPage({
     return () => document.body.classList.remove('rs-order-sheet-open');
   }, [sheet.kind]);
 
+  const freeTables = Math.max(0, tables.length - occupiedTables);
+
   return (
     <div className="rs">
       <header className="rs-head">
         <div>
-          <span className="rs-eyebrow">RESTAURANTE · SERVIÇO</span>
-          <h1>Sala &amp; cozinha</h1>
+          <span className="rs-eyebrow">RESTAURANTE · SERVIÇO DE SALA</span>
+          <h1>Sala &amp; Cozinha</h1>
           <p>{new Date(now).toLocaleDateString('pt-AO', { weekday: 'long', day: '2-digit', month: 'long' })}</p>
         </div>
         <div className="rs-stats">
-          <div className="rs-stat"><small>Mesas ocupadas</small><strong>{occupiedTables}<span>/{tables.length}</span></strong></div>
+          <div className="rs-stat"><small>Mesas livres</small><strong>{freeTables}<span>/{tables.length}</span></strong></div>
+          <div className="rs-stat"><small>Mesas ocupadas</small><strong>{occupiedTables}</strong></div>
           <div className="rs-stat"><small>Pedidos abertos</small><strong>{orders.length}</strong></div>
           <div className="rs-stat rs-stat--warm"><small>Na cozinha</small><strong>{kitchenQueue.length}</strong></div>
           <div className="rs-stat"><small>Em aberto</small><strong>{money(openTotal)}</strong></div>
         </div>
         <div className="rs-head__actions">
-          <button type="button" className="rs-btn rs-btn--ghost" onClick={() => void loadData()} aria-label="Atualizar operação">↻</button>
+          <button type="button" className="rs-btn rs-btn--ghost" onClick={() => void loadData()} aria-label="Atualizar operação">Atualizar</button>
           <button
             type="button"
             className="rs-btn rs-btn--primary"
             onClick={() => { setQuantities({}); setSheet({ kind: 'new', orderType: 'takeaway', tableId: '' }); }}
           >
-            + Takeaway
+            + Novo takeaway
           </button>
         </div>
       </header>
