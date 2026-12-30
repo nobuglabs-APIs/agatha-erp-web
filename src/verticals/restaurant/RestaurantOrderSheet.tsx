@@ -236,22 +236,22 @@ export function RestaurantOrderSheet({
                     </div>
                   )}
 
-                  <div className="rs-actions">
-                    {detail.status === 'open' && (
-                      <button type="button" className="rs-btn" disabled={busy} onClick={() => void onAction(`/restaurant/orders/${detail.id}/send-to-kitchen`, 'Pedido enviado para a cozinha.')}>
-                        Enviar para a cozinha
-                      </button>
-                    )}
-                    {detail.status === 'ready' && (
-                      <button type="button" className="rs-btn" disabled={busy} onClick={() => void onAction(`/restaurant/orders/${detail.id}/serve`, 'Pedido servido.')}>
-                        Marcar servido
-                      </button>
-                    )}
-                    {canAddItems && !addMode && (
-                      <button type="button" className="rs-btn" disabled={busy} onClick={() => setAddMode(true)}>
-                        Adicionar itens
-                      </button>
-                    )}
+              <div className="rs-actions">
+                {detail.status === 'open' && (
+                  <button type="button" className="rs-btn rs-btn--primary" disabled={busy} onClick={() => void onAction(`/restaurant/orders/${detail.id}/send-to-kitchen`, 'Pedido enviado para a cozinha.')}>
+                    Enviar para a cozinha
+                  </button>
+                )}
+                {detail.status === 'ready' && (
+                  <button type="button" className="rs-btn rs-btn--primary" disabled={busy} onClick={() => void onAction(`/restaurant/orders/${detail.id}/serve`, 'Pedido servido.')}>
+                    Marcar servido
+                  </button>
+                )}
+                {canAddItems && !addMode && (
+                  <button type="button" className="rs-btn" disabled={busy} onClick={() => setAddMode(true)}>
+                    + Adicionar itens
+                  </button>
+                )}
                     {detail.paid_cents === 0 && detail.splits.length === 0 && (
                       <div className="rs-split-builder">
                         <label className="rs-field">
