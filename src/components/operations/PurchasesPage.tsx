@@ -3,6 +3,7 @@ import { request } from '../../api/client';
 import type { Page } from '../../api/types';
 import type { Product } from './shared';
 import { dateTime, getErrorMessage, listPage, money, parseAmountCents } from './shared';
+import { Pagination, usePagination } from './Pagination';
 
 interface Supplier {
   id: string;
@@ -80,11 +81,15 @@ export function PurchasesPage({ companyId }: { companyId: string }) {
     () => products.filter((product) => (quantities[product.id] || 0) > 0),
     [products, quantities],
   );
+  const purchaseProducts = useMemo(() => products.filter((product) => product.product_type === 'goods'), [products]);
   const purchaseTotal = selectedProducts.reduce((total, product) => {
     const quantity = quantities[product.id];
     const subtotal = product.cost_price_cents * quantity;
     return total + subtotal + Math.floor((subtotal * product.tax_rate_bp) / 10_000);
   }, 0);
+  const productPaging = usePagination(purchaseProducts, 5);
+  const supplierPaging = usePagination(suppliers, 5);
+  const invoicePaging = usePagination(invoices, 5);
 
   async function createSupplier(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -239,7 +244,7 @@ export function PurchasesPage({ companyId }: { companyId: string }) {
         <div className="ops-card-heading ops-field--wide"><div><h2>Nova fatura de compra</h2><p>Crie o rascunho; a emissão confirma a receção do stock.</p></div></div>
         <label className="ops-field"><span>Fornecedor *</span><select required value={supplierId} onChange={(event) => setSupplierId(event.target.value)}><option value="">Selecionar fornecedor</option>{suppliers.map((supplier) => <option value={supplier.id} key={supplier.id}>{supplier.name}</option>)}</select></label>
         <label className="ops-field"><span>Número da fatura *</span><input value={invoiceNumber} onChange={(event) => setInvoiceNumber(event.target.value)} maxLength={100} required /></label>
-        <div className="ops-field ops-field--wide"><span>Produtos e quantidades</span><div className="ops-pos-product-grid">{products.filter((product) => product.product_type === 'goods').map((product) => <label className="ops-pos-product" key={product.id}><strong>{product.name}</strong><small>{product.sku} · custo {money(product.cost_price_cents)}</small><input type="number" min="0" max="1000000" step="1" value={quantities[product.id] || ''} onChange={(event) => setQuantities((current) => ({ ...current, [product.id]: Math.max(0, Math.floor(Number(event.target.value) || 0)) }))} aria-label={`Quantidade de ${product.name}`} /></label>)}</div></div>
+        <div className="ops-field ops-field--wide"><span>Produtos e quantidades</span><div className="ops-pos-product-grid">{productPaging.pageItems.map((product) => <label className="ops-pos-product" key={product.id}><strong>{product.name}</strong><small>{product.sku} · custo {money(product.cost_price_cents)}</small><input type="number" min="0" max="1000000" step="1" value={quantities[product.id] || ''} onChange={(event) => setQuantities((current) => ({ ...current, [product.id]: Math.max(0, Math.floor(Number(event.target.value) || 0)) }))} aria-label={`Quantidade de ${product.name}`} /></label>)}</div><Pagination page={productPaging.page} totalPages={productPaging.totalPages} onChange={productPaging.setPage} label="Produtos" /></div>
         <div className="ops-cart-totals ops-field--wide"><div className="ops-cart-total"><span>Total estimado</span><strong>{money(purchaseTotal)}</strong></div></div>
         <div className="ops-form-actions ops-field--wide"><button className="button button--primary" type="submit" disabled={busy || !supplierId || !invoiceNumber.trim() || !selectedProducts.length}>{busy ? 'A guardar…' : 'Criar rascunho'}</button><button className="button button--secondary" type="button" onClick={() => setShowInvoiceForm(false)}>Cancelar</button></div>
       </form>}
@@ -252,16 +257,18 @@ export function PurchasesPage({ companyId }: { companyId: string }) {
       <section className="ops-card">
         <div className="ops-card-heading"><div><h2>Fornecedores</h2><p>{suppliers.length} fornecedores ativos</p></div></div>
         <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Nome</th><th>NIF</th><th>Contacto</th><th>Prazo</th></tr></thead><tbody>
-          {suppliers.map((supplier) => <tr key={supplier.id}><td><strong>{supplier.trade_name || supplier.name}</strong></td><td>{supplier.nif || '—'}</td><td>{supplier.email || supplier.phone || '—'}</td><td>{supplier.payment_terms_days ? `${supplier.payment_terms_days} dias` : '—'}</td></tr>)}
+          {supplierPaging.pageItems.map((supplier) => <tr key={supplier.id}><td><strong>{supplier.trade_name || supplier.name}</strong></td><td>{supplier.nif || '—'}</td><td>{supplier.email || supplier.phone || '—'}</td><td>{supplier.payment_terms_days ? `${supplier.payment_terms_days} dias` : '—'}</td></tr>)}
           {!suppliers.length && <tr><td className="ops-table-empty" colSpan={4}>Ainda não existem fornecedores. Adicione um para começar.</td></tr>}
         </tbody></table></div>
+        <Pagination page={supplierPaging.page} totalPages={supplierPaging.totalPages} onChange={supplierPaging.setPage} label="Fornecedores" />
       </section>
       <section className="ops-card">
         <div className="ops-card-heading"><div><h2>Faturas de compra</h2><p>Registos e saldos a pagar</p></div><button type="button" className="ops-icon-button" aria-label="Atualizar compras" onClick={() => void loadData()}>↻</button></div>
         <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Fatura</th><th>Fornecedor</th><th>Data</th><th>Estado</th><th>Total</th><th>Saldo</th><th>Ações</th></tr></thead><tbody>
-          {loading ? <tr><td className="ops-table-empty" colSpan={7}>A carregar compras…</td></tr> : invoices.map((invoice) => <tr key={invoice.id}><td><strong>{invoice.invoice_number}</strong></td><td>{invoice.supplier_name}</td><td>{invoice.issue_date ? new Date(`${invoice.issue_date.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-AO') : dateTime(invoice.created_at)}</td><td><span className={`ops-sale-status ops-sale-status--${invoice.status}`}>{invoice.status === 'draft' ? 'Rascunho' : invoice.status === 'paid' ? 'Paga' : invoice.status === 'cancelled' ? 'Anulada' : 'Emitida'}</span></td><td>{money(invoice.total_cents)}</td><td><strong>{money(invoice.balance_cents)}</strong></td><td><div className="ops-page-actions">{invoice.status === 'draft' && <button type="button" className="ops-text-button" disabled={busy} onClick={() => void issueInvoice(invoice)}>Emitir e receber stock</button>}{invoice.status === 'issued' && invoice.balance_cents > 0 && <button type="button" className="ops-text-button" onClick={() => { setPayingInvoice(invoice); setPaymentAmount((invoice.balance_cents / 100).toFixed(2)); }}>Pagar</button>}{invoice.status !== 'cancelled' && invoice.paid_cents === 0 && <button type="button" className="ops-text-button" disabled={busy} onClick={() => void cancelInvoice(invoice)}>Anular</button>}</div></td></tr>)}
+          {loading ? <tr><td className="ops-table-empty" colSpan={7}>A carregar compras…</td></tr> : invoicePaging.pageItems.map((invoice) => <tr key={invoice.id}><td><strong>{invoice.invoice_number}</strong></td><td>{invoice.supplier_name}</td><td>{invoice.issue_date ? new Date(`${invoice.issue_date.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-AO') : dateTime(invoice.created_at)}</td><td><span className={`ops-sale-status ops-sale-status--${invoice.status}`}>{invoice.status === 'draft' ? 'Rascunho' : invoice.status === 'paid' ? 'Paga' : invoice.status === 'cancelled' ? 'Anulada' : 'Emitida'}</span></td><td>{money(invoice.total_cents)}</td><td><strong>{money(invoice.balance_cents)}</strong></td><td><div className="ops-page-actions">{invoice.status === 'draft' && <button type="button" className="ops-text-button" disabled={busy} onClick={() => void issueInvoice(invoice)}>Emitir e receber stock</button>}{invoice.status === 'issued' && invoice.balance_cents > 0 && <button type="button" className="ops-text-button" onClick={() => { setPayingInvoice(invoice); setPaymentAmount((invoice.balance_cents / 100).toFixed(2)); }}>Pagar</button>}{invoice.status !== 'cancelled' && invoice.paid_cents === 0 && <button type="button" className="ops-text-button" disabled={busy} onClick={() => void cancelInvoice(invoice)}>Anular</button>}</div></td></tr>)}
           {!loading && !invoices.length && <tr><td className="ops-table-empty" colSpan={7}>Ainda não existem faturas de compra.</td></tr>}
         </tbody></table></div>
+        <Pagination page={invoicePaging.page} totalPages={invoicePaging.totalPages} onChange={invoicePaging.setPage} label="Compras" />
       </section>
     </div>
   );

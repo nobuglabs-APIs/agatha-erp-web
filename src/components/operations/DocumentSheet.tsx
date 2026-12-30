@@ -4,6 +4,7 @@ import { request, requestBlob } from '../../api/client';
 import { Icon } from '../Icon';
 import type { Company } from '../../api/types';
 import { getErrorMessage, money } from './shared';
+import { Pagination, usePagination } from './Pagination';
 
 export interface SalesDocumentLine {
   id: string;
@@ -176,6 +177,8 @@ export function DocumentSheet({
     : '';
   const cancelled = document?.status === 'cancelled';
   const title = document ? `${typeLabels[document.doc_type] || document.doc_type} ${document.document_number || '(rascunho)'}` : 'Documento';
+  const itemPaging = usePagination(document?.items ?? [], 5);
+  const paymentPaging = usePagination(document?.payments ?? [], 5);
 
   return createPortal(
     <div className="invoice-overlay" role="dialog" aria-label={title} aria-modal="true">
@@ -258,7 +261,7 @@ export function DocumentSheet({
               </thead>
               <tbody>
                 {document.items.map((line, index) => (
-                  <tr key={line.id}>
+                  <tr key={line.id} className={index < (itemPaging.page - 1) * 5 || index >= itemPaging.page * 5 ? 'inv-row--paged-out' : undefined}>
                     <td className="inv-col-number">{index + 1}</td>
                     <td>
                       <strong>{line.description}</strong>
@@ -270,23 +273,26 @@ export function DocumentSheet({
                     <td className="inv-col-total">{money(line.line_total_cents)}</td>
                   </tr>
                 ))}
-                {!document.items.length && (
-                  <tr><td colSpan={6} className="inv-table__empty">Documento sem linhas.</td></tr>
-                )}
-              </tbody>
-            </table>
+                 {!document.items.length && (
+                   <tr><td colSpan={6} className="inv-table__empty">Documento sem linhas.</td></tr>
+                 )}
+               </tbody>
+             </table>
+             <Pagination page={itemPaging.page} totalPages={itemPaging.totalPages} onChange={itemPaging.setPage} label="Artigos" />
+
 
             <div className="inv-totals">
               <div className="inv-totals__taxes">
                 {document.payments.length > 0 && (
                   <>
                     <small>Pagamentos</small>
-                    {document.payments.map((payment) => (
+                    {paymentPaging.pageItems.map((payment) => (
                       <span key={payment.id}>
                         <span>{paymentLabels[payment.method] || payment.method}{payment.reference ? ` · ${payment.reference}` : ''}</span>
                         <span>{money(payment.amount_cents)}</span>
                       </span>
                     ))}
+                    <Pagination page={paymentPaging.page} totalPages={paymentPaging.totalPages} onChange={paymentPaging.setPage} label="Pagamentos" />
                   </>
                 )}
                 {document.items.length > 0 && (

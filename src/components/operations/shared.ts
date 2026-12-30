@@ -1,11 +1,19 @@
 import { ApiError, request } from '../../api/client';
 import type { Page } from '../../api/types';
 
+export interface ProductCategory {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  is_active: boolean;
+}
+
 export interface Product {
   id: string;
   sku: string;
   name: string;
   description: string | null;
+  category_id: string | null;
   barcode: string | null;
   product_type: 'goods' | 'service';
   unit_price_cents: number;
@@ -123,7 +131,7 @@ export function productPayload(form: FormData) {
     sku: String(form.get('sku') || '').trim(),
     name: String(form.get('name') || '').trim(),
     description: String(form.get('description') || '').trim() || null,
-    category_id: null,
+    category_id: String(form.get('category_id') || '').trim() || null,
     unit_id: null,
     tax_id: null,
     barcode: String(form.get('barcode') || '').trim() || null,

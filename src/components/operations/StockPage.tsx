@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { request } from '../../api/client';
 import type { Product, StockMovement } from './shared';
 import { dateTime, getErrorMessage, listPage } from './shared';
+import { Pagination, usePagination } from './Pagination';
 
 const movementNames: Record<string, string> = {
   sale: 'Venda',
@@ -26,6 +27,8 @@ export function StockPage({ companyId }: { companyId: string }) {
   const productsById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const trackedProducts = products.filter((product) => product.track_stock);
   const lowStock = trackedProducts.filter((product) => product.stock_quantity <= product.min_stock);
+  const stockPaging = usePagination(trackedProducts, 5);
+  const movementPaging = usePagination(movements, 5);
 
   const loadStock = useCallback(async () => {
     setLoading(true);
@@ -109,7 +112,7 @@ export function StockPage({ companyId }: { companyId: string }) {
         {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar stock…</div> : (
           <div className="ops-table-wrap">
             <table className="ops-table"><thead><tr><th>Produto</th><th>Referência</th><th>Disponível</th><th>Mínimo</th><th>Estado</th></tr></thead><tbody>
-              {trackedProducts.map((product) => {
+              {stockPaging.pageItems.map((product) => {
                 const low = product.stock_quantity <= product.min_stock;
                 return <tr key={product.id}><td><strong>{product.name}</strong></td><td>{product.sku}</td><td><strong>{product.stock_quantity} un.</strong></td><td>{product.min_stock} un.</td><td><span className={low ? 'ops-stock-value ops-stock-value--low' : 'ops-table-status'}>{low ? 'Repor stock' : 'Disponível'}</span></td></tr>;
               })}
@@ -117,13 +120,14 @@ export function StockPage({ companyId }: { companyId: string }) {
             </tbody></table>
           </div>
         )}
+        <Pagination page={stockPaging.page} totalPages={stockPaging.totalPages} onChange={stockPaging.setPage} label="Produtos" />
       </section>
       <section className="ops-card">
         <div className="ops-card-heading"><div><h2>Movimentos recentes</h2><p>Entradas e saídas registadas no inventário</p></div></div>
         {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar movimentos…</div> : (
           <div className="ops-table-wrap">
             <table className="ops-table"><thead><tr><th>Produto</th><th>Movimento</th><th>Variação</th><th>Nota</th><th>Data</th></tr></thead><tbody>
-              {movements.map((movement) => {
+              {movementPaging.pageItems.map((movement) => {
                 const product = productsById.get(movement.product_id);
                 return <tr key={movement.id}><td><strong>{product?.name || 'Produto'}</strong></td><td>{movementNames[movement.reason] || movement.reason}</td><td><strong className={movement.delta > 0 ? 'ops-delta-positive' : 'ops-delta-negative'}>{movement.delta > 0 ? '+' : ''}{movement.delta}</strong></td><td>{movement.note || '—'}</td><td>{dateTime(movement.created_at)}</td></tr>;
               })}
@@ -131,6 +135,7 @@ export function StockPage({ companyId }: { companyId: string }) {
             </tbody></table>
           </div>
         )}
+        <Pagination page={movementPaging.page} totalPages={movementPaging.totalPages} onChange={movementPaging.setPage} label="Movimentos" />
       </section>
     </div>
   );

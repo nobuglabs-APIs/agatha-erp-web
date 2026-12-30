@@ -21,6 +21,7 @@ export function RestaurantPage({
 }) {
   const tab = isRestaurantTab(activeTab) ? activeTab : 'floor';
   const {
+    cashSession, cashModalOpen, setCashModalOpen, openingAmount, setOpeningAmount, cashBusy, cashError, cashNotice, openCashSession,
     tab: currentTab, tables, menu, orders, kitchen, products, sheet, setSheet,
     detail, detailLoading, quantities, setQuantities, addQuantities, setAddQuantities,
     addMode, setAddMode, splitCount, setSplitCount, selectedSplitId, setSelectedSplitId,
@@ -41,11 +42,12 @@ export function RestaurantPage({
     <div className="rs">
       <header className="rs-head">
         <div>
-          <span className="rs-eyebrow">RESTAURANTE · SERVIÇO</span>
+          <span className="rs-eyebrow">RESTAURANTE ? SERVI?O</span>
           <h1>Sala &amp; cozinha</h1>
           <p>{new Date(now).toLocaleDateString('pt-AO', { weekday: 'long', day: '2-digit', month: 'long' })}</p>
         </div>
         <div className="rs-stats">
+          <button type="button" className="button button--secondary" onClick={() => setCashModalOpen(true)}>{cashSession ? 'Caixa aberto' : 'Abertura do caixa'}</button>
           <div className="rs-stat"><small>Mesas ocupadas</small><strong>{occupiedTables}<span>/{tables.length}</span></strong></div>
           <div className="rs-stat"><small>Pedidos abertos</small><strong>{orders.length}</strong></div>
           <div className="rs-stat rs-stat--warm"><small>Na cozinha</small><strong>{kitchenQueue.length}</strong></div>
@@ -66,6 +68,8 @@ export function RestaurantPage({
       {error && <div className="rs-alert rs-alert--error" role="alert">{error}</div>}
       {floorError && <div className="rs-alert rs-alert--error" role="alert">{floorError}</div>}
       {notice && <div className="rs-alert rs-alert--success" role="status">{notice}</div>}
+      {cashError && <div className="rs-alert rs-alert--error" role="alert">{cashError}</div>}
+      {cashNotice && <div className="rs-alert rs-alert--success" role="status">{cashNotice}</div>}
 
       {loading && !loaded ? (
         <div className="rs-loading"><span className="loading-dot" />A abrir a sala…</div>
@@ -98,6 +102,24 @@ export function RestaurantPage({
         </>
       )}
 
+      {cashModalOpen && (
+        <div className="ops-modal-overlay" role="dialog" aria-modal="true" aria-label="Abertura do caixa">
+          <div className="ops-modal">
+            <div className="ops-modal__head">
+              <div><h2>Abertura do caixa</h2><p>{cashSession ? 'J? existe uma sess?o de caixa aberta.' : 'Indique o fundo inicial para abrir o caixa.'}</p></div>
+              <button type="button" className="ops-close" aria-label="Fechar" onClick={() => setCashModalOpen(false)}>?</button>
+            </div>
+            {cashSession ? (
+              <div className="ops-modal__body"><p className="ops-credit-note">Caixa aberto em {new Date(cashSession.opened_at).toLocaleString('pt-AO')} com fundo {money(cashSession.opening_cash_cents)}.</p><div className="ops-form-actions"><button type="button" className="button button--primary" onClick={() => setCashModalOpen(false)}>Fechar</button></div></div>
+            ) : (
+              <form className="ops-form-grid ops-modal__body" onSubmit={(event) => void openCashSession(event)}>
+                <label className="ops-field"><span>Fundo inicial (Kz)</span><input type="number" inputMode="decimal" min="0" step="0.01" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} required /></label>
+                <div className="ops-form-actions ops-field--wide"><button type="button" className="button button--secondary" onClick={() => setCashModalOpen(false)}>Cancelar</button><button className="button button--primary" type="submit" disabled={cashBusy}>{cashBusy ? 'A abrir?' : 'Abrir caixa'}</button></div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
       {sheet.kind !== 'none' && createPortal(
         <RestaurantOrderSheet
           sheet={sheet}

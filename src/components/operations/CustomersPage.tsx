@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { request } from '../../api/client';
 import type { Customer } from './shared';
 import { customerPayload, getErrorMessage, listPage } from './shared';
+import { Pagination, usePagination } from './Pagination';
 
 export function CustomersPage({ companyId }: { companyId: string }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -28,6 +29,8 @@ export function CustomersPage({ companyId }: { companyId: string }) {
   }, [companyId, query]);
 
   useEffect(() => { void loadCustomers(); }, [loadCustomers]);
+
+  const customerPaging = usePagination(customers, 5);
 
   async function createCustomer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,7 +92,7 @@ export function CustomersPage({ companyId }: { companyId: string }) {
             <table className="ops-table">
               <thead><tr><th>Cliente</th><th>NIF</th><th>Contacto</th><th>Localização</th><th>Pagamento</th></tr></thead>
               <tbody>
-                {customers.map((customer) => (
+                {customerPaging.pageItems.map((customer) => (
                   <tr key={customer.id}>
                     <td><span className="ops-product-cell"><i className="ops-customer-avatar">{customer.name.slice(0, 1).toUpperCase()}</i><span><strong>{customer.trade_name || customer.name}</strong><small>{customer.customer_type === 'company' ? 'Empresa' : 'Pessoa singular'}</small></span></span></td>
                     <td>{customer.nif || '—'}{customer.customer_type === 'individual' && customer.nif && <small>Identificação fiscal pessoal</small>}</td><td>{customer.email || customer.phone || '—'}</td><td>{[customer.city, customer.province].filter(Boolean).join(', ') || '—'}</td><td>{customer.payment_terms_days ? `${customer.payment_terms_days} dias` : 'Pronto pagamento'}</td>
@@ -100,6 +103,7 @@ export function CustomersPage({ companyId }: { companyId: string }) {
             </table>
           </div>
         )}
+        <Pagination page={customerPaging.page} totalPages={customerPaging.totalPages} onChange={customerPaging.setPage} label="Clientes" />
       </section>
     </div>
   );

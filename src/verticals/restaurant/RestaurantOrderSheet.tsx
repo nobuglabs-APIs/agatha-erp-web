@@ -1,5 +1,6 @@
-import type { Dispatch, SetStateAction } from 'react';
+import { useMemo, type Dispatch, type SetStateAction } from 'react';
 import { money } from '../../components/operations/shared';
+import { Pagination, usePagination } from '../../components/operations/Pagination';
 import {
   elapsedMinutes,
   orderStatusLabels,
@@ -52,7 +53,6 @@ export function RestaurantOrderSheet({
   onClose,
   tableLabel,
   menu,
-  menuByStation,
   quantities,
   setQuantities,
   newOrderTotal,
@@ -81,6 +81,15 @@ export function RestaurantOrderSheet({
   dueNow,
   onChargeAndClose,
 }: RestaurantOrderSheetProps) {
+  const availableMenu = useMemo(() => menu.filter((item) => item.is_available), [menu]);
+  const detailItems = useMemo(() => detail?.items ?? [], [detail]);
+  const detailSplits = useMemo(() => detail?.splits ?? [], [detail]);
+  const detailPayments = useMemo(() => detail?.payments ?? [], [detail]);
+  const menuPaging = usePagination(availableMenu, 5);
+  const itemsPaging = usePagination(detailItems, 5);
+  const splitsPaging = usePagination(detailSplits, 5);
+  const paymentsPaging = usePagination(detailPayments, 5);
+
   return (
     <div className="rs-sheet-layer">
       <button type="button" className="rs-sheet-backdrop" aria-label="Fechar" onClick={onClose} />
@@ -96,36 +105,32 @@ export function RestaurantOrderSheet({
             </header>
 
             <div className="rs-sheet__body">
-              {menuByStation.map(([station, items]) => (
-                <div className="rs-menu__group" key={station}>
-                  <h3>{stationLabels[station] || station}</h3>
-                  {items.filter((item) => item.is_available).map((item) => (
-                    <label className="rs-pick" key={item.id}>
-                      <span className="rs-pick__body">
-                        <strong>{item.name}</strong>
-                        <small>{money(item.unit_price_cents)}</small>
-                      </span>
-                      <span className="rs-stepper">
-                        <button
-                          type="button"
-                          aria-label={`Retirar ${item.name}`}
-                          onClick={() => setQuantities((current) => ({ ...current, [item.id]: Math.max(0, (current[item.id] || 0) - 1) }))}
-                        >
-                          −
-                        </button>
-                        <b>{quantities[item.id] || 0}</b>
-                        <button
-                          type="button"
-                          aria-label={`Adicionar ${item.name}`}
-                          onClick={() => setQuantities((current) => ({ ...current, [item.id]: (current[item.id] || 0) + 1 }))}
-                        >
-                          +
-                        </button>
-                      </span>
-                    </label>
-                  ))}
-                </div>
+              {menuPaging.pageItems.map((item) => (
+                <label className="rs-pick" key={item.id}>
+                  <span className="rs-pick__body">
+                    <strong>{item.name}</strong>
+                    <small>{stationLabels[item.station] || item.station} · {money(item.unit_price_cents)}</small>
+                  </span>
+                  <span className="rs-stepper">
+                    <button
+                      type="button"
+                      aria-label={`Retirar ${item.name}`}
+                      onClick={() => setQuantities((current) => ({ ...current, [item.id]: Math.max(0, (current[item.id] || 0) - 1) }))}
+                    >
+                      −
+                    </button>
+                    <b>{quantities[item.id] || 0}</b>
+                    <button
+                      type="button"
+                      aria-label={`Adicionar ${item.name}`}
+                      onClick={() => setQuantities((current) => ({ ...current, [item.id]: (current[item.id] || 0) + 1 }))}
+                    >
+                      +
+                    </button>
+                  </span>
+                </label>
               ))}
+              <Pagination page={menuPaging.page} totalPages={menuPaging.totalPages} onChange={menuPaging.setPage} label="Menu" />
               {!menu.some((item) => item.is_available) && (
                 <div className="rs-empty"><strong>Nada disponível</strong><p>Marque artigos como disponíveis no separador Menu.</p></div>
               )}
@@ -166,7 +171,7 @@ export function RestaurantOrderSheet({
                   </div>
 
                   <div className="rs-lines">
-                    {detail.items.map((item) => (
+                    {itemsPaging.pageItems.map((item) => (
                       <div className={`rs-line${item.status === 'cancelled' ? ' rs-line--off' : ''}`} key={item.id}>
                         <span className="rs-line__qty">{item.quantity}×</span>
                         <span className="rs-line__body">
@@ -178,6 +183,7 @@ export function RestaurantOrderSheet({
                     ))}
                     {!detail.items.length && <p className="rs-kds__empty">Pedido sem itens.</p>}
                   </div>
+                  <Pagination page={itemsPaging.page} totalPages={itemsPaging.totalPages} onChange={itemsPaging.setPage} label="Itens" />
 
                   {addMode && (
                     <div className="rs-add">
@@ -185,21 +191,17 @@ export function RestaurantOrderSheet({
                         <h3>Adicionar itens</h3>
                         <button type="button" className="rs-btn rs-btn--small" onClick={() => { setAddMode(false); setAddQuantities({}); }}>Fechar</button>
                       </div>
-                      {menuByStation.map(([station, items]) => (
-                        <div className="rs-menu__group" key={station}>
-                          <h3>{stationLabels[station] || station}</h3>
-                          {items.filter((item) => item.is_available).map((item) => (
-                            <label className="rs-pick" key={item.id}>
-                              <span className="rs-pick__body"><strong>{item.name}</strong><small>{money(item.unit_price_cents)}</small></span>
-                              <span className="rs-stepper">
-                                <button type="button" aria-label={`Retirar ${item.name}`} onClick={() => setAddQuantities((current) => ({ ...current, [item.id]: Math.max(0, (current[item.id] || 0) - 1) }))}>−</button>
-                                <b>{addQuantities[item.id] || 0}</b>
-                                <button type="button" aria-label={`Adicionar ${item.name}`} onClick={() => setAddQuantities((current) => ({ ...current, [item.id]: (current[item.id] || 0) + 1 }))}>+</button>
-                              </span>
-                            </label>
-                          ))}
-                        </div>
+                      {menuPaging.pageItems.map((item) => (
+                        <label className="rs-pick" key={item.id}>
+                          <span className="rs-pick__body"><strong>{item.name}</strong><small>{stationLabels[item.station] || item.station} · {money(item.unit_price_cents)}</small></span>
+                          <span className="rs-stepper">
+                            <button type="button" aria-label={`Retirar ${item.name}`} onClick={() => setAddQuantities((current) => ({ ...current, [item.id]: Math.max(0, (current[item.id] || 0) - 1) }))}>−</button>
+                            <b>{addQuantities[item.id] || 0}</b>
+                            <button type="button" aria-label={`Adicionar ${item.name}`} onClick={() => setAddQuantities((current) => ({ ...current, [item.id]: (current[item.id] || 0) + 1 }))}>+</button>
+                          </span>
+                        </label>
                       ))}
+                      <Pagination page={menuPaging.page} totalPages={menuPaging.totalPages} onChange={menuPaging.setPage} label="Menu" />
                       <button type="button" className="rs-btn rs-btn--primary rs-btn--block" disabled={busy || !addTotal} onClick={() => void onAddItems()}>
                         Adicionar · {money(addTotal)}
                       </button>
@@ -221,18 +223,20 @@ export function RestaurantOrderSheet({
                           <span>{money(split.amount_cents - split.paid_cents)} em falta</span>
                         </div>
                       ))}
+                      <Pagination page={splitsPaging.page} totalPages={splitsPaging.totalPages} onChange={splitsPaging.setPage} label="Contas" />
                     </div>
                   )}
 
                   {detail.payments.length > 0 && (
                     <div className="rs-payments">
                       <h3>Pagamentos</h3>
-                      {detail.payments.map((payment) => (
+                      {paymentsPaging.pageItems.map((payment) => (
                         <div key={payment.id}>
                           <span>{paymentMethods.find(([value]) => value === payment.method)?.[1] || payment.method}</span>
                           <b>{money(payment.amount_cents)}</b>
                         </div>
                       ))}
+                      <Pagination page={paymentsPaging.page} totalPages={paymentsPaging.totalPages} onChange={paymentsPaging.setPage} label="Pagamentos" />
                     </div>
                   )}
 
@@ -267,7 +271,8 @@ export function RestaurantOrderSheet({
                       <label className="rs-field">
                         <span>Convidado a cobrar</span>
                         <select value={selectedSplitId} onChange={(event) => setSelectedSplitId(event.target.value)}>
-                          {detail.splits.map((split) => (
+                      {splitsPaging.pageItems.map((split) => (
+
                             <option key={split.id} value={split.id} disabled={split.paid_cents >= split.amount_cents}>
                               {split.label} · falta {money(split.amount_cents - split.paid_cents)}
                             </option>

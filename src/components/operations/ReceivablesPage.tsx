@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { request } from '../../api/client';
 import type { Page } from '../../api/types';
 import { getErrorMessage, money, parseAmountCents } from './shared';
+import { Pagination, usePagination } from './Pagination';
 
 interface Invoice {
   id: string;
@@ -110,6 +111,7 @@ export function ReceivablesPage({ companyId }: { companyId: string }) {
 
   const amountCents = parseAmountCents(amountInput);
   const canRegister = Boolean(selectedInvoice && amountCents && amountCents <= selectedInvoice.balance_cents);
+  const invoicePaging = usePagination(invoices, 5);
 
   return (
     <div className="ops-page">
@@ -141,9 +143,10 @@ export function ReceivablesPage({ companyId }: { companyId: string }) {
       <section className="ops-card">
         <div className="ops-card-heading"><div><h2>Faturas em aberto</h2><p>{invoices.length} faturas por cobrar</p></div></div>
         <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Fatura</th><th>Cliente</th><th>Vencimento</th><th>Total</th><th>Recebido</th><th>Saldo</th><th>Ação</th></tr></thead><tbody>
-          {loading ? <tr><td className="ops-table-empty" colSpan={7}>A carregar faturas…</td></tr> : invoices.map((invoice) => <tr key={invoice.id}><td><strong>{invoice.document_number || '—'}</strong></td><td>{invoice.customer_name || 'Consumidor final'}</td><td>{invoice.due_date ? new Date(`${invoice.due_date.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-AO') : '—'}</td><td>{money(invoice.total_cents)}</td><td>{money(invoice.paid_cents)}</td><td><strong>{money(invoice.balance_cents)}</strong></td><td><button type="button" className="ops-text-button" onClick={() => openPayment(invoice)}>Registar cobrança</button></td></tr>)}
+          {loading ? <tr><td className="ops-table-empty" colSpan={7}>A carregar faturas…</td></tr> : invoicePaging.pageItems.map((invoice) => <tr key={invoice.id}><td><strong>{invoice.document_number || '—'}</strong></td><td>{invoice.customer_name || 'Consumidor final'}</td><td>{invoice.due_date ? new Date(`${invoice.due_date.slice(0, 10)}T12:00:00`).toLocaleDateString('pt-AO') : '—'}</td><td>{money(invoice.total_cents)}</td><td>{money(invoice.paid_cents)}</td><td><strong>{money(invoice.balance_cents)}</strong></td><td><button type="button" className="ops-text-button" onClick={() => openPayment(invoice)}>Registar cobrança</button></td></tr>)}
           {!loading && !invoices.length && <tr><td className="ops-table-empty" colSpan={7}>Não há faturas em aberto.</td></tr>}
         </tbody></table></div>
+        <Pagination page={invoicePaging.page} totalPages={invoicePaging.totalPages} onChange={invoicePaging.setPage} label="Faturas" />
       </section>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { request } from '../../api/client';
 import { getErrorMessage, money, parseAmountCents } from './shared';
+import { Pagination, usePagination } from './Pagination';
 
 interface CashSession {
   id: string;
@@ -132,6 +133,7 @@ export function CashRegisterPage({ companyId }: { companyId: string }) {
   const expectedCash = session?.expected_cash_cents || 0;
   const countedCents = parseAmountCents(countedAmount);
   const movementCents = parseAmountCents(movementAmount);
+  const movementPaging = usePagination(movements, 5);
 
   return (
     <div className="ops-page">
@@ -168,9 +170,10 @@ export function CashRegisterPage({ companyId }: { companyId: string }) {
           <section className="ops-card">
             <div className="ops-card-heading"><div><h2>Movimentos manuais</h2><p>Entradas e saídas registadas nesta sessão</p></div></div>
             <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Data</th><th>Tipo</th><th>Descrição</th><th>Valor</th></tr></thead><tbody>
-              {movements.map((movement) => <tr key={movement.id}><td>{new Date(movement.created_at).toLocaleString('pt-AO')}</td><td>{movement.movement_type === 'inflow' ? 'Entrada' : 'Saída'}</td><td>{movement.description}</td><td><strong>{movement.movement_type === 'inflow' ? '+' : '−'}{money(movement.amount_cents)}</strong></td></tr>)}
+              {movementPaging.pageItems.map((movement) => <tr key={movement.id}><td>{new Date(movement.created_at).toLocaleString('pt-AO')}</td><td>{movement.movement_type === 'inflow' ? 'Entrada' : 'Saída'}</td><td>{movement.description}</td><td><strong>{movement.movement_type === 'inflow' ? '+' : '−'}{money(movement.amount_cents)}</strong></td></tr>)}
               {!movements.length && <tr><td className="ops-table-empty" colSpan={4}>Ainda não há movimentos manuais nesta sessão.</td></tr>}
             </tbody></table></div>
+            <Pagination page={movementPaging.page} totalPages={movementPaging.totalPages} onChange={movementPaging.setPage} label="Movimentos" />
           </section>
           <form className="ops-card ops-form-grid" onSubmit={(event) => void closeSession(event)}>
             <div className="ops-card-heading ops-field--wide"><div><h2>Fechar caixa</h2><p>Conte o dinheiro físico e compare com o saldo esperado de {money(expectedCash)}.</p></div></div>

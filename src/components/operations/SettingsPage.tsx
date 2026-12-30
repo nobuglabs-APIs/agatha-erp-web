@@ -3,11 +3,13 @@ import { request } from '../../api/client';
 import type { Company, CompanyInput } from '../../api/types';
 import { getErrorMessage } from './shared';
 import { Icon } from '../Icon';
+import { TeamPage } from './TeamPage';
 
 export function SettingsPage({
   profileName,
   profileEmail,
   canManageBilling,
+  canManageUsers,
   onOpenBilling,
   company,
   companyId,
@@ -16,11 +18,13 @@ export function SettingsPage({
   profileName: string;
   profileEmail: string;
   canManageBilling: boolean;
+  canManageUsers: boolean;
   onOpenBilling: () => void;
   company: Company;
   companyId: string;
   onCompanyUpdated: (company: Company) => void;
 }) {
+  const [showTeam, setShowTeam] = useState(false);
   const [form, setForm] = useState<CompanyInput>({
     legal_name: company.legal_name,
     trade_name: company.trade_name,
@@ -132,6 +136,13 @@ export function SettingsPage({
             <div className="ops-settings-card__icon"><Icon name="users" size={20} /></div>
             <div><h2>Conta do utilizador</h2><strong>{profileName}</strong><p>{profileEmail}</p></div>
           </article>
+          {canManageUsers && (
+            <button type="button" className="ops-card ops-settings-card--action" onClick={() => setShowTeam(true)}>
+              <div className="ops-settings-card__icon"><Icon name="users" size={20} /></div>
+              <div><h2>Utilizadores e permissões</h2><p>Criar papéis como Caixa e gerir acessos da equipa.</p></div>
+              <Icon name="arrowRight" size={18} />
+            </button>
+          )}
           {canManageBilling && (
             <button type="button" className="ops-card ops-settings-card--action" onClick={onOpenBilling}>
               <div className="ops-settings-card__icon"><Icon name="card" size={20} /></div>
@@ -141,6 +152,23 @@ export function SettingsPage({
           )}
         </aside>
       </div>
+
+      {showTeam && canManageUsers && (
+        <div className="ops-modal-overlay ops-modal-overlay--team" role="dialog" aria-modal="true" aria-label="Utilizadores e permissões" onClick={() => setShowTeam(false)}>
+          <div className="ops-modal ops-modal--team" onClick={(event) => event.stopPropagation()}>
+            <div className="ops-modal__head ops-modal__head--team">
+              <div className="ops-modal__title">
+                <span className="ops-modal__badge"><Icon name="users" size={20} /></span>
+                <div><span className="eyebrow">CONTROLO DE ACESSO</span><h2>Utilizadores e permissões</h2><p>Crie papéis e defina quem faz o quê. O administrador mantém acesso total; outros utilizadores podem ficar apenas com o papel “Caixa”.</p></div>
+              </div>
+              <button type="button" className="ops-close" aria-label="Fechar" onClick={() => setShowTeam(false)}>×</button>
+            </div>
+            <div className="ops-modal__body ops-modal__body--team">
+              <TeamPage companyId={companyId} embedded />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

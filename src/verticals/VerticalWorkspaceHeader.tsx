@@ -29,19 +29,21 @@ export function VerticalWorkspaceHeader({
           <strong>{vertical.name}</strong>
         </div>
       </div>
-      <nav className="ops-vertical-tabs" aria-label={`Áreas de ${vertical.name}`}>
-        {vertical.tabs.map((tab) => (
-          <button
-            type="button"
-            key={tab.id}
-            className={activeTab === tab.id ? 'ops-vertical-tab ops-vertical-tab--active' : 'ops-vertical-tab'}
-            onClick={() => onSelectTab(tab.id)}
-            aria-current={activeTab === tab.id ? 'page' : undefined}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </nav>
+      {vertical.tabs.length > 0 && (
+        <nav className="ops-vertical-tabs" aria-label={`Áreas de ${vertical.name}`}>
+          {vertical.tabs.map((tab) => (
+            <button
+              type="button"
+              key={tab.id}
+              className={activeTab === tab.id ? 'ops-vertical-tab ops-vertical-tab--active' : 'ops-vertical-tab'}
+              onClick={() => onSelectTab(tab.id)}
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+      )}
     </header>
   );
 }
