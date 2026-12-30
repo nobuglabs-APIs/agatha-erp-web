@@ -3,6 +3,7 @@ import { request } from '../../api/client';
 import type { Page } from '../../api/types';
 import type { Product } from '../../components/operations/shared';
 import { dateTime, getErrorMessage, money, listPage } from '../../components/operations/shared';
+import { Pagination, usePagination } from '../../components/operations/Pagination';
 import { VerticalWorkspacePanel } from '../VerticalWorkspacePanel';
 
 interface Professional {
@@ -62,6 +63,7 @@ function localDateTimeValue() {
   return date.toISOString().slice(0, 16);
 }
 
+interface CashSession { id: string; status: 'open' | 'closed'; opening_cash_cents: number; opened_at: string; }
 export function BarbershopPage({ companyId, activeTab }: { companyId: string; activeTab: string }) {
   const [professionals, setProfessionals] = useState<Professional[]>([]);
   const [services, setServices] = useState<Service[]>([]);
@@ -73,6 +75,12 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
+  const [cashSession, setCashSession] = useState<CashSession | null>(null);
+  const [cashModalOpen, setCashModalOpen] = useState(false);
+  const [openingAmount, setOpeningAmount] = useState('0.00');
+  const [cashBusy, setCashBusy] = useState(false);
+  const [cashError, setCashError] = useState('');
+  const [cashNotice, setCashNotice] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -98,6 +106,29 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
   }, [companyId]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+
+  const loadCash = useCallback(async () => {
+    setCashError('');
+    try { const active = await request<CashSession | null>('/cash-register/active', { companyId }); setCashSession(active); }
+    catch (reason) { setCashError(getErrorMessage(reason, 'N?o foi poss?vel carregar o estado do caixa.')); }
+  }, [companyId]);
+  useEffect(() => { void loadCash(); }, [loadCash]);
+
+  async function openCashSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cents = Math.round(Number(openingAmount.replace(',', '.')) * 100);
+    if (!Number.isFinite(cents) || cents < 0) return;
+    setCashBusy(true); setCashError(''); setCashNotice('');
+    try {
+      await request<CashSession>('/cash-register/sessions', { method: 'POST', companyId, body: { opening_cash_cents: cents } });
+      setCashNotice('Caixa aberto com sucesso.'); setCashModalOpen(false); await loadCash();
+    } catch (reason) { setCashError(getErrorMessage(reason, 'N?o foi poss?vel abrir o caixa.')); }
+    finally { setCashBusy(false); }
+  }
+
+  const commissionItems = commissions?.items ?? [];
+  const appointmentPaging = usePagination(appointments, 5);
+  const commissionPaging = usePagination(commissionItems, 5);
 
   async function createProfessional(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -186,6 +217,11 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
   }
 
   async function appointmentAction(appointment: Appointment, action: 'confirm' | 'start' | 'complete' | 'no-show' | 'cancel') {
+    if (action === 'complete' && !cashSession) {
+      setError('Abra o caixa antes de concluir a marca??o e emitir a venda.');
+      setCashModalOpen(true);
+      return;
+    }
     setBusy(true);
     setError('');
     setNotice('');
@@ -213,6 +249,8 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
       </div>
       {error && <div className="ops-alert ops-alert--error" role="alert">{error}</div>}
       {notice && <div className="ops-alert ops-alert--success" role="status">{notice}</div>}
+      {cashError && <div className="ops-alert ops-alert--error" role="alert">{cashError}</div>}
+      {cashNotice && <div className="ops-alert ops-alert--success" role="status">{cashNotice}</div>}
       {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar barbearia…</div> : (
         <>
           <section className="ops-metrics ops-metric-grid--three">
@@ -260,7 +298,7 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
               <label className="ops-field"><span>Pagamento ao concluir</span><select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>{paymentMethods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             </div>
             <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Marcação</th><th>Cliente</th><th>Profissional/serviço</th><th>Total</th><th>Estado</th><th>Ações</th></tr></thead><tbody>
-              {appointments.map((appointment) => <tr key={appointment.id}>
+              {appointmentPaging.pageItems.map((appointment) => <tr key={appointment.id}>
                 <td>#{appointment.number}<small>{dateTime(appointment.start_at)}</small></td>
                 <td>{appointment.client_name}<small>{appointment.client_phone || '—'}</small></td>
                 <td>{appointment.professional_name}<small>{appointment.service_name}</small></td>
@@ -275,6 +313,7 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
               </tr>)}
               {!appointments.length && <tr><td className="ops-table-empty" colSpan={6}>Ainda não há marcações.</td></tr>}
             </tbody></table></div>
+            <Pagination page={appointmentPaging.page} totalPages={appointmentPaging.totalPages} onChange={appointmentPaging.setPage} label="Marcações" />
           </section>
           </VerticalWorkspacePanel>
 
@@ -282,12 +321,32 @@ export function BarbershopPage({ companyId, activeTab }: { companyId: string; ac
           <section className="ops-card">
             <div className="ops-card-heading"><div><h2>Comissões</h2><p>Marcações concluídas e respectivas comissões.</p></div></div>
             <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Marcação</th><th>Profissional</th><th>Serviço</th><th>Concluída</th><th>Comissão</th></tr></thead><tbody>
-              {(commissions?.items || []).map((item) => <tr key={item.appointment_id}><td>#{item.number}</td><td>{item.professional_name}</td><td>{item.service_name}</td><td>{item.completed_at ? dateTime(item.completed_at) : '—'}</td><td>{money(item.commission_cents)}</td></tr>)}
+              {commissionPaging.pageItems.map((item) => <tr key={item.appointment_id}><td>#{item.number}</td><td>{item.professional_name}</td><td>{item.service_name}</td><td>{item.completed_at ? dateTime(item.completed_at) : '—'}</td><td>{money(item.commission_cents)}</td></tr>)}
               {!commissions?.items.length && <tr><td className="ops-table-empty" colSpan={5}>Ainda não existem comissões calculadas.</td></tr>}
             </tbody></table></div>
+            <Pagination page={commissionPaging.page} totalPages={commissionPaging.totalPages} onChange={commissionPaging.setPage} label="Comissões" />
           </section>
           </VerticalWorkspacePanel>
         </>
+      )}
+
+      {cashModalOpen && (
+        <div className="ops-modal-overlay" role="dialog" aria-modal="true" aria-label="Abertura do caixa">
+          <div className="ops-modal">
+            <div className="ops-modal__head">
+              <div><h2>Abertura do caixa</h2><p>{cashSession ? 'J? existe uma sess?o de caixa aberta.' : 'Indique o fundo inicial para abrir o caixa.'}</p></div>
+              <button type="button" className="ops-close" aria-label="Fechar" onClick={() => setCashModalOpen(false)}>?</button>
+            </div>
+            {cashSession ? (
+              <div className="ops-modal__body"><p className="ops-credit-note">Caixa aberto em {new Date(cashSession.opened_at).toLocaleString('pt-AO')} com fundo {money(cashSession.opening_cash_cents)}.</p><div className="ops-form-actions"><button type="button" className="button button--primary" onClick={() => setCashModalOpen(false)}>Fechar</button></div></div>
+            ) : (
+              <form className="ops-form-grid ops-modal__body" onSubmit={(event) => void openCashSession(event)}>
+                <label className="ops-field"><span>Fundo inicial (Kz)</span><input type="number" inputMode="decimal" min="0" step="0.01" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} required /></label>
+                <div className="ops-form-actions ops-field--wide"><button type="button" className="button button--secondary" onClick={() => setCashModalOpen(false)}>Cancelar</button><button className="button button--primary" type="submit" disabled={cashBusy}>{cashBusy ? 'A abrir?' : 'Abrir caixa'}</button></div>
+              </form>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

@@ -41,6 +41,12 @@ export function useRestaurantWorkspace(
   const [error, setError] = useState('');
   const [floorError, setFloorError] = useState('');
   const [notice, setNotice] = useState('');
+  const [cashSession, setCashSession] = useState<{ id: string; status: string; opening_cash_cents: number; opened_at: string } | null>(null);
+  const [cashModalOpen, setCashModalOpen] = useState(false);
+  const [openingAmount, setOpeningAmount] = useState('0.00');
+  const [cashBusy, setCashBusy] = useState(false);
+  const [cashError, setCashError] = useState('');
+  const [cashNotice, setCashNotice] = useState('');
   const [now, setNow] = useState(() => Date.now());
   const [floorUpdatedAt, setFloorUpdatedAt] = useState(() => Date.now());
   const [movingTableId, setMovingTableId] = useState('');
@@ -96,6 +102,34 @@ export function useRestaurantWorkspace(
   }, [companyId, movingTableId, tab]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+
+  const loadCash = useCallback(async () => {
+    setCashError('');
+    try {
+      const active = await request<{ id: string; status: string; opening_cash_cents: number; opened_at: string } | null>('/cash-register/active', { companyId });
+      setCashSession(active);
+    } catch (reason) {
+      setCashError(getErrorMessage(reason, 'N?o foi poss?vel carregar o estado do caixa.'));
+    }
+  }, [companyId]);
+  useEffect(() => { void loadCash(); }, [loadCash]);
+
+  async function openCashSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cents = Math.round(Number(openingAmount.replace(',', '.')) * 100);
+    if (!Number.isFinite(cents) || cents < 0) return;
+    setCashBusy(true); setCashError(''); setCashNotice('');
+    try {
+      await request('/cash-register/sessions', { method: 'POST', companyId, body: { opening_cash_cents: cents } });
+      setCashNotice('Caixa aberto com sucesso.');
+      setCashModalOpen(false);
+      await loadCash();
+    } catch (reason) {
+      setCashError(getErrorMessage(reason, 'N?o foi poss?vel abrir o caixa.'));
+    } finally {
+      setCashBusy(false);
+    }
+  }
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -294,6 +328,11 @@ export function useRestaurantWorkspace(
 
   async function chargeAndClose() {
     if (!detail) return;
+    if (!cashSession) {
+      setError('Abra o caixa antes de receber pagamentos ou fechar o pedido.');
+      setCashModalOpen(true);
+      return;
+    }
     const selectedSplit = detail.splits.find((split) => split.id === selectedSplitId);
     const due = selectedSplit
       ? selectedSplit.amount_cents - selectedSplit.paid_cents
@@ -491,6 +530,7 @@ export function useRestaurantWorkspace(
 
 
   return {
+    cashSession, cashModalOpen, setCashModalOpen, openingAmount, setOpeningAmount, cashBusy, cashError, cashNotice, openCashSession,
     tab, tables, menu, orders, kitchen, products, sheet, setSheet,
     detail, detailLoading, quantities, setQuantities, addQuantities, setAddQuantities,
     addMode, setAddMode, splitCount, setSplitCount, selectedSplitId, setSelectedSplitId,

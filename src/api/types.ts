@@ -143,6 +143,11 @@ export interface CompanyDetail {
   }>;
 }
 
+export interface MyPermissions {
+  is_admin: boolean;
+  permissions: string[];
+}
+
 export interface CompanyFeatures {
   primary_industry_code: string | null;
   core_modules: string[];

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { request } from '../../api/client';
 import type { Page } from '../../api/types';
 import { dateTime, getErrorMessage, money } from '../../components/operations/shared';
+import { Pagination, usePagination } from '../../components/operations/Pagination';
 import { VerticalWorkspacePanel } from '../VerticalWorkspacePanel';
 
 interface Room {
@@ -121,6 +122,10 @@ export function HospitalityPage({ companyId, activeTab }: { companyId: string; a
     });
     return () => { active = false; };
   }, [checkInDate, checkOutDate, guestCount, childCount, companyId, rooms, reservations]);
+
+  const roomPaging = usePagination(rooms, 5);
+  const reservationPaging = usePagination(reservations, 5);
+  const taskPaging = usePagination(tasks, 5);
 
   async function createRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -298,10 +303,11 @@ export function HospitalityPage({ companyId, activeTab }: { companyId: string; a
           <VerticalWorkspacePanel id="rooms" activeId={activeTab}>
           <section className="ops-card">
             <div className="ops-card-heading"><div><h2>Quartos</h2><p>Tarifas base e disponibilidade operacional.</p></div></div>
-            <div className="ops-industry-actions">{rooms.map((room) => <article className="ops-industry-action" key={room.id}>
+            <div className="ops-industry-actions">{roomPaging.pageItems.map((room) => <article className="ops-industry-action" key={room.id}>
               <strong>{room.code} · {room.name} · {room.room_type}</strong><span>{room.capacity} hóspedes · {money(room.base_rate_cents)}/noite · {room.status}</span>
               {room.status !== 'occupied' && <button className="button button--secondary" type="button" disabled={busy} onClick={() => void toggleRoomMaintenance(room)}>{room.status === 'maintenance' ? 'Marcar disponível' : 'Enviar para manutenção'}</button>}
             </article>)}</div>
+            <Pagination page={roomPaging.page} totalPages={roomPaging.totalPages} onChange={roomPaging.setPage} label="Quartos" />
           </section>
           </VerticalWorkspacePanel>
 
@@ -341,7 +347,7 @@ export function HospitalityPage({ companyId, activeTab }: { companyId: string; a
               <label className="ops-field"><span>Meio de pagamento</span><select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}>{paymentMethods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             </div>
             <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Reserva</th><th>Hóspede</th><th>Quarto</th><th>Estadia</th><th>Total/pago</th><th>Estado e ações</th></tr></thead><tbody>
-              {reservations.map((reservation) => <tr key={reservation.id}>
+              {reservationPaging.pageItems.map((reservation) => <tr key={reservation.id}>
                 <td>{reservation.number}<small>{reservation.adults} adulto(s), {reservation.children} criança(s)</small></td>
                 <td>{reservation.guest_name}<small>{reservation.guest_email || reservation.guest_phone || '—'}</small></td>
                 <td>{reservation.room_code} · {reservation.room_name}</td>
@@ -362,16 +368,18 @@ export function HospitalityPage({ companyId, activeTab }: { companyId: string; a
               </tr>)}
               {!reservations.length && <tr><td className="ops-table-empty" colSpan={6}>Ainda não há reservas.</td></tr>}
             </tbody></table></div>
+            <Pagination page={reservationPaging.page} totalPages={reservationPaging.totalPages} onChange={reservationPaging.setPage} label="Reservas" />
           </section>
           </VerticalWorkspacePanel>
 
           <VerticalWorkspacePanel id="housekeeping" activeId={activeTab}>
           <section className="ops-card">
             <div className="ops-card-heading"><div><h2>Housekeeping</h2><p>O check-out cria automaticamente uma tarefa de limpeza.</p></div></div>
-            <div className="ops-industry-actions">{tasks.map((task) => <article className="ops-industry-action" key={task.id}>
+            <div className="ops-industry-actions">{taskPaging.pageItems.map((task) => <article className="ops-industry-action" key={task.id}>
               <strong>Quarto {task.room_code} · {task.task_type} · {task.priority}</strong><span>{task.status} · {task.notes || dateTime(task.created_at)}</span>
               <div className="ops-form-actions">{task.status === 'pending' && <button type="button" className="button button--secondary" disabled={busy} onClick={() => void updateTask(task, 'in_progress')}>Iniciar</button>}{task.status === 'in_progress' && <button type="button" className="button button--primary" disabled={busy} onClick={() => void updateTask(task, 'done')}>Concluir tarefa</button>}</div>
             </article>)}</div>
+            <Pagination page={taskPaging.page} totalPages={taskPaging.totalPages} onChange={taskPaging.setPage} label="Tarefas" />
             {!tasks.length && <p className="ops-form-help">Sem tarefas de housekeeping pendentes.</p>}
           </section>
           </VerticalWorkspacePanel>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, clearTokens, hasSession, logoutSession, NetworkError, request } from './api/client';
+import { ApiError, clearTokens, hasSession, logoutSession, NetworkError, request, SESSION_EXPIRED_EVENT } from './api/client';
 import { cacheSessionProfile, readCachedSessionProfile } from './api/offlineStore';
 import type { UserProfile } from './api/types';
 import { AuthScreen } from './components/AuthScreen';
@@ -54,6 +54,25 @@ export default function App() {
   useEffect(() => {
     if (authenticated) void loadSession();
   }, [authenticated, loadSession]);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setAuthenticated(false);
+      setProfile(null);
+      setError('A sessão expirou. Inicie sessão novamente.');
+    };
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      if (!hasSession()) handleExpired();
+      else void loadSession();
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+    window.addEventListener('pageshow', handlePageShow);
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [loadSession]);
 
   function chooseCompany(companyId: string) {
     setSelectedCompanyId(companyId);

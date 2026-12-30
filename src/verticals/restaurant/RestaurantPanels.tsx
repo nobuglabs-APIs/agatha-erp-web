@@ -1,5 +1,6 @@
-import type { Dispatch, FormEvent, SetStateAction } from 'react';
+import { useMemo, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { money } from '../../components/operations/shared';
+import { Pagination, usePagination } from '../../components/operations/Pagination';
 import {
   elapsedMinutes,
   orderStatusLabels,
@@ -50,7 +51,6 @@ export function RestaurantPanels({
   stationFilter,
   setStationFilter,
   menu,
-  menuByStation,
   products,
   busy,
   floorUpdatedAt,
@@ -63,6 +63,24 @@ export function RestaurantPanels({
   onToggleAvailability,
   onAddMenuItem,
 }: RestaurantPanelsProps) {
+  const orderPaging = usePagination(orders, 5);
+  const stationPaging = usePagination(kitchenStations, 5);
+  const menuPaging = usePagination(menu, 5);
+  const selectableProducts = useMemo(
+    () => products.filter((product) => !menu.some((item) => item.product_id === product.id)),
+    [menu, products],
+  );
+  const productPaging = usePagination(selectableProducts, 5);
+  const stageItems = useMemo(() => ({
+    pending: kitchen.filter((item) => item.status === 'pending' && (!stationFilter || item.station === stationFilter)),
+    preparing: kitchen.filter((item) => item.status === 'preparing' && (!stationFilter || item.station === stationFilter)),
+    ready: kitchen.filter((item) => item.status === 'ready' && (!stationFilter || item.station === stationFilter)),
+  }), [kitchen, stationFilter]);
+  const pendingPaging = usePagination(stageItems.pending, 5);
+  const preparingPaging = usePagination(stageItems.preparing, 5);
+  const readyPaging = usePagination(stageItems.ready, 5);
+  const stagePaging = { pending: pendingPaging, preparing: preparingPaging, ready: readyPaging };
+
   return (
     <>
       {tab === 'floor' && (
@@ -92,7 +110,7 @@ export function RestaurantPanels({
 
       {tab === 'orders' && (
         <div className="rs-orders">
-          {orders.map((order) => (
+          {orderPaging.pageItems.map((order) => (
             <button
               key={order.id}
               type="button"
@@ -118,6 +136,7 @@ export function RestaurantPanels({
               <p>Clique numa mesa livre ou em “Takeaway” para abrir o primeiro pedido do serviço.</p>
             </div>
           )}
+          <Pagination page={orderPaging.page} totalPages={orderPaging.totalPages} onChange={orderPaging.setPage} label="Pedidos" />
         </div>
       )}
 
@@ -127,7 +146,7 @@ export function RestaurantPanels({
             <button type="button" className={stationFilter === '' ? 'rs-chip rs-chip--active' : 'rs-chip'} onClick={() => setStationFilter('')}>
               Todas as praças
             </button>
-            {kitchenStations.map((station) => (
+            {stationPaging.pageItems.map((station) => (
               <button
                 key={station}
                 type="button"
@@ -140,16 +159,15 @@ export function RestaurantPanels({
           </div>
           <div className="rs-kds">
             {(['pending', 'preparing', 'ready'] as const).map((stage) => {
-              const items = kitchen.filter((item) => item.status === stage
-                && (!stationFilter || item.station === stationFilter));
+              const paging = stagePaging[stage];
               return (
                 <section className={`rs-kds__column rs-kds__column--${stage}`} key={stage}>
                   <header>
                     <h2>{stage === 'pending' ? 'A preparar' : stage === 'preparing' ? 'Em preparação' : 'Pronto a servir'}</h2>
-                    <span>{items.length}</span>
+                    <span>{stageItems[stage].length}</span>
                   </header>
                   <div className="rs-kds__items">
-                    {items.map((item) => (
+                    {paging.pageItems.map((item) => (
                       <article className="rs-kds__item" key={item.item_id}>
                         <div className="rs-kds__meta">
                           <strong>#{item.order_number}</strong>
@@ -173,8 +191,9 @@ export function RestaurantPanels({
                         </div>
                       </article>
                     ))}
-                    {!items.length && <p className="rs-kds__empty">Sem itens nesta fase.</p>}
+                    {!stageItems[stage].length && <p className="rs-kds__empty">Sem itens nesta fase.</p>}
                   </div>
+                  <Pagination page={paging.page} totalPages={paging.totalPages} onChange={paging.setPage} label="Itens" />
                 </section>
               );
             })}
@@ -189,31 +208,27 @@ export function RestaurantPanels({
               <h2>Carta do restaurante</h2>
               <span>{menu.filter((item) => item.is_available).length} disponíveis de {menu.length}</span>
             </div>
-            {menuByStation.map(([station, items]) => (
-              <div className="rs-menu__group" key={station}>
-                <h3>{stationLabels[station] || station}</h3>
-                {items.map((item) => (
-                  <div className={item.is_available ? 'rs-menu__row' : 'rs-menu__row rs-menu__row--off'} key={item.id}>
-                    <div className="rs-menu__body">
-                      <strong>{item.name}</strong>
-                      <small>
-                        {item.category_name || item.sku} · {item.prep_minutes} min
-                        {item.description ? ` · ${item.description}` : ''}
-                      </small>
-                    </div>
-                    <span className="rs-menu__price">{money(item.unit_price_cents)}</span>
-                    <button
-                      type="button"
-                      className={item.is_available ? 'rs-btn rs-btn--small' : 'rs-btn rs-btn--small rs-btn--primary'}
-                      disabled={busy}
-                      onClick={() => void onToggleAvailability(item)}
-                    >
-                      {item.is_available ? 'Esgotar' : 'Disponibilizar'}
-                    </button>
-                  </div>
-                ))}
+            {menuPaging.pageItems.map((item) => (
+              <div className={item.is_available ? 'rs-menu__row' : 'rs-menu__row rs-menu__row--off'} key={item.id}>
+                <div className="rs-menu__body">
+                  <strong>{item.name}</strong>
+                  <small>
+                    {stationLabels[item.station] || item.station} · {item.category_name || item.sku} · {item.prep_minutes} min
+                    {item.description ? ` · ${item.description}` : ''}
+                  </small>
+                </div>
+                <span className="rs-menu__price">{money(item.unit_price_cents)}</span>
+                <button
+                  type="button"
+                  className={item.is_available ? 'rs-btn rs-btn--small' : 'rs-btn rs-btn--small rs-btn--primary'}
+                  disabled={busy}
+                  onClick={() => void onToggleAvailability(item)}
+                >
+                  {item.is_available ? 'Esgotar' : 'Disponibilizar'}
+                </button>
               </div>
             ))}
+            <Pagination page={menuPaging.page} totalPages={menuPaging.totalPages} onChange={menuPaging.setPage} label="Menu" />
             {!menu.length && (
               <div className="rs-empty"><strong>Sem artigos no menu</strong><p>Associe produtos do catálogo à cozinha, ao bar ou à grelha.</p></div>
             )}
@@ -223,11 +238,9 @@ export function RestaurantPanels({
                 <span>Produto do catálogo</span>
                 <select name="product_id" required defaultValue="">
                   <option value="" disabled>Escolher produto</option>
-                  {products
-                    .filter((product) => !menu.some((item) => item.product_id === product.id))
-                    .map((product) => (
-                      <option key={product.id} value={product.id}>{product.name} · {money(product.unit_price_cents)}</option>
-                    ))}
+                  {productPaging.pageItems.map((product) => (
+                    <option key={product.id} value={product.id}>{product.name} · {money(product.unit_price_cents)}</option>
+                  ))}
                 </select>
               </label>
               <label className="rs-field">

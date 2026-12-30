@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { request, requestBlob } from '../../api/client';
 import type { Page } from '../../api/types';
 import type { Customer, Product } from './shared';
-import { getErrorMessage, listPage, money } from './shared';
+import { getErrorMessage, listPage, money, parseAmountCents } from './shared';
 import { DocumentSheet } from './DocumentSheet';
+import { Pagination, usePagination } from './Pagination';
 
 interface SalesDocument {
   id: string;
@@ -18,6 +19,14 @@ interface SalesDocument {
   paid_cents: number;
   balance_cents: number;
   created_at: string;
+}
+
+interface CashSession {
+  id: string;
+  status: 'open' | 'closed';
+  opening_cash_cents: number;
+  expected_cash_cents: number | null;
+  opened_at: string;
 }
 
 const paymentStatusNames: Record<string, string> = {
@@ -49,6 +58,12 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [sheetDocumentId, setSheetDocumentId] = useState<string | null>(null);
+  const [cashSession, setCashSession] = useState<CashSession | null>(null);
+  const [openingAmount, setOpeningAmount] = useState('0.00');
+  const [cashBusy, setCashBusy] = useState(false);
+  const [cashError, setCashError] = useState('');
+  const [cashNotice, setCashNotice] = useState('');
+  const [cashModalOpen, setCashModalOpen] = useState(false);
 
   const loadDocuments = useCallback(async () => {
     setLoading(true);
@@ -68,6 +83,44 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
   }, [companyId]);
 
   useEffect(() => { void loadDocuments(); }, [loadDocuments]);
+
+  const loadCash = useCallback(async () => {
+    setCashError('');
+    try {
+      const active = await request<CashSession | null>('/cash-register/active', { companyId });
+      setCashSession(active);
+    } catch (reason) {
+      setCashError(getErrorMessage(reason, 'Não foi possível carregar o estado do caixa.'));
+    }
+  }, [companyId]);
+
+  useEffect(() => { void loadCash(); }, [loadCash]);
+
+  function requireCashOpen(): boolean {
+    if (cashSession) return true;
+    setError('Abra o caixa antes de emitir faturas.');
+    setCashModalOpen(true);
+    return false;
+  }
+
+  async function openCashSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cents = parseAmountCents(openingAmount);
+    if (cents === null || cents < 0) return;
+    setCashBusy(true);
+    setCashError('');
+    setCashNotice('');
+    try {
+      await request<CashSession>('/cash-register/sessions', { method: 'POST', companyId, body: { opening_cash_cents: cents } });
+      setCashNotice('Caixa aberto com sucesso.');
+      setCashModalOpen(false);
+      await loadCash();
+    } catch (reason) {
+      setCashError(getErrorMessage(reason, 'Não foi possível abrir o caixa.'));
+    } finally {
+      setCashBusy(false);
+    }
+  }
 
   async function loadFormData() {
     setFormDataLoading(true);
@@ -107,6 +160,8 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
     return products.filter((product) => !query || product.name.toLocaleLowerCase().includes(query)
       || (product.sku || '').toLocaleLowerCase().includes(query));
   }, [productSearch, products]);
+  const productPaging = usePagination(visibleProducts, 5);
+  const documentPaging = usePagination(documents, 5);
   const invoiceTotal = selectedProducts.reduce(
     (total, product) => {
       const subtotal = BigInt(product.unit_price_cents) * BigInt(quantities[product.id]);
@@ -122,7 +177,7 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
 
   async function createInvoice(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canCreate) return;
+    if (!canCreate || !requireCashOpen()) return;
     setBusy(true);
     setError('');
     setNotice('');
@@ -175,6 +230,7 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
   }
 
   async function issueInvoice(document: SalesDocument) {
+    if (!requireCashOpen()) return;
     const confirmed = window.confirm(
       'Ao emitir, a fatura recebe um número fiscal e os produtos controlados por stock são descontados. Confirmar emissão?',
     );
@@ -220,12 +276,17 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
     <div className="ops-page">
       <div className="ops-page-heading">
         <div><span className="eyebrow">DOCUMENTOS COMERCIAIS</span><h1>Faturas</h1><p>Emita faturas e descarregue os respetivos documentos.</p></div>
-        <button className="button button--primary" type="button" onClick={openForm} disabled={formDataLoading}>
-          {formDataLoading ? 'A preparar…' : <><span>＋</span> Nova fatura</>}
-        </button>
+        <div className="ops-page-actions">
+          <button type="button" className="button button--secondary" onClick={() => setCashModalOpen(true)}>{cashSession ? 'Caixa aberto' : 'Abertura do caixa'}</button>
+          <button className="button button--primary" type="button" onClick={openForm} disabled={formDataLoading}>
+            {formDataLoading ? 'A preparar…' : <><span>＋</span> Nova fatura</>}
+          </button>
+        </div>
       </div>
       {error && <div className="ops-alert ops-alert--error" role="alert">{error}</div>}
       {notice && <div className="ops-alert ops-alert--success" role="status">{notice}</div>}
+      {cashError && <div className="ops-alert ops-alert--error" role="alert">{cashError}</div>}
+      {cashNotice && <div className="ops-alert ops-alert--success" role="status">{cashNotice}</div>}
 
       {showForm && (
         <section className="ops-card ops-form-card">
@@ -252,7 +313,7 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
                   onChange={(event) => setProductSearch(event.target.value)}
                 />
                 <div className="document-product-list">
-                  {visibleProducts.map((product) => {
+                  {productPaging.pageItems.map((product) => {
                     const quantity = quantities[product.id] || 0;
                     const unavailable = product.track_stock && product.stock_quantity === 0;
                     return (
@@ -268,6 +329,7 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
                   })}
                   {!visibleProducts.length && <p className="empty-note">{products.length ? 'Não foram encontrados artigos.' : 'Não existem artigos ativos no catálogo.'}</p>}
                 </div>
+                <Pagination page={productPaging.page} totalPages={productPaging.totalPages} onChange={productPaging.setPage} label="Artigos" />
               </div>
               <label className="ops-field ops-field--wide"><span>Observações (opcional)</span><textarea rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
               {selectedProducts.some((product) => product.track_stock && quantities[product.id] > product.stock_quantity) && (
@@ -277,8 +339,10 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
               <p className="document-stock-note ops-field--wide">Ao emitir, a fatura recebe número fiscal e os artigos controlados são descontados do stock.</p>
               <div className="ops-form-actions">
                 <button type="button" className="button button--secondary" onClick={() => setShowForm(false)}>Cancelar</button>
-                <button type="submit" className="button button--primary" disabled={!canCreate || busy}>{busy ? 'A emitir…' : 'Emitir fatura'}</button>
+                {!cashSession && <button type="button" className="button button--secondary" onClick={() => setCashModalOpen(true)}>Abertura do caixa</button>}
+                <button type="submit" className="button button--primary" disabled={!canCreate || !cashSession || busy}>{busy ? 'A emitir…' : 'Emitir fatura'}</button>
               </div>
+              {!cashSession && <p className="ops-form-help ops-field--wide">Abra o caixa antes de emitir a fatura.</p>}
             </form>
           )}
         </section>
@@ -290,11 +354,12 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
           <button type="button" className="ops-icon-button" aria-label="Atualizar faturas" onClick={() => void loadDocuments()}>↻</button>
         </div>
         {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar faturas…</div> : (
+          <>
           <div className="ops-table-wrap">
             <table className="ops-table">
               <thead><tr><th>Documento</th><th>Cliente</th><th>Data</th><th>Estado</th><th>Total</th><th /></tr></thead>
               <tbody>
-                {documents.map((document) => (
+                {documentPaging.pageItems.map((document) => (
                   <tr key={document.id}>
                     <td><strong>{document.document_number || 'Rascunho'}</strong><small>{document.doc_type === 'invoice_receipt' ? 'Fatura-recibo' : 'Fatura'}</small></td>
                     <td>{document.customer_name || '—'}{document.customer_nif && <small>NIF {document.customer_nif}</small>}</td>
@@ -302,7 +367,7 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
                     <td><span className={`ops-sale-status ops-sale-status--${document.status === 'paid' ? 'paid' : document.status === 'issued' || document.status === 'partially_paid' ? 'unpaid' : 'cancelled'}`}>{paymentStatusNames[document.status] || document.status}</span></td>
                     <td><strong>{money(document.total_cents)}</strong>{document.balance_cents > 0 && <small>Em falta {money(document.balance_cents)}</small>}</td>
                     <td><span className="document-row-actions">
-                      {document.status === 'draft' && <button type="button" className="button button--primary document-action" disabled={busy} onClick={() => void issueInvoice(document)}>Emitir</button>}
+                      {document.status === 'draft' && <button type="button" className="button button--primary document-action" disabled={busy || !cashSession} onClick={() => void issueInvoice(document)}>Emitir</button>}
                       <button type="button" className="button button--secondary document-action" onClick={() => setSheetDocumentId(document.id)}>Ver</button>
                       <button type="button" className="button button--secondary document-action" disabled={busy} onClick={() => void downloadPdf(document)}>PDF</button>
                     </span></td>
@@ -312,11 +377,34 @@ export function DocumentsPage({ companyId }: { companyId: string }) {
               </tbody>
             </table>
           </div>
+          <Pagination page={documentPaging.page} totalPages={documentPaging.totalPages} onChange={documentPaging.setPage} label="Faturas" />
+          </>
         )}
       </section>
 
       {sheetDocumentId && (
         <DocumentSheet companyId={companyId} documentId={sheetDocumentId} onClose={() => setSheetDocumentId(null)} />
+      )}
+      {cashModalOpen && (
+        <div className="ops-modal-overlay" role="dialog" aria-modal="true" aria-label="Abertura do caixa">
+          <div className="ops-modal">
+            <div className="ops-modal__head">
+              <div><h2>Abertura do caixa</h2><p>{cashSession ? 'Já existe uma sessão de caixa aberta.' : 'Indique o fundo inicial para abrir o caixa.'}</p></div>
+              <button type="button" className="ops-close" aria-label="Fechar" onClick={() => setCashModalOpen(false)}>×</button>
+            </div>
+            {cashSession ? (
+              <div className="ops-modal__body">
+                <p className="ops-credit-note">Caixa aberto em {new Date(cashSession.opened_at).toLocaleString('pt-AO')} com fundo {money(cashSession.opening_cash_cents)}.</p>
+                <div className="ops-form-actions"><button type="button" className="button button--primary" onClick={() => setCashModalOpen(false)}>Fechar</button></div>
+              </div>
+            ) : (
+              <form className="ops-form-grid ops-modal__body" onSubmit={(event) => void openCashSession(event)}>
+                <label className="ops-field"><span>Fundo inicial (Kz)</span><input type="number" inputMode="decimal" min="0" step="0.01" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} required /></label>
+                <div className="ops-form-actions ops-field--wide"><button type="button" className="button button--secondary" onClick={() => setCashModalOpen(false)}>Cancelar</button><button className="button button--primary" type="submit" disabled={cashBusy || parseAmountCents(openingAmount) === null}>{cashBusy ? 'A abrir…' : 'Abrir caixa'}</button></div>
+              </form>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

@@ -104,31 +104,13 @@ export function AuthScreen({
   return (
     <main className="auth-page">
       <section className="auth-story">
-        <Brand />
-        <div className="auth-story__content">
-          <span className="eyebrow">GESTÃO QUE ACOMPANHA O SEU RITMO</span>
-          <h1>Mais clareza para fazer o seu negócio crescer.</h1>
-          <p>Operações, equipa e informação da empresa num só lugar — simples de entender e pronto para o dia a dia.</p>
-          <ul className="auth-story__features">
-            <li><Icon name="shield" size={15} /> Aprovado para operar em Angola</li>
-            <li><Icon name="trend" size={15} /> Vendas, stock e faturação</li>
-            <li><Icon name="users" size={15} /> Equipa com permissões</li>
-          </ul>
-          <div className="story-showcase">
-            <div className="story-showcase__head">
-              <span className="story-showcase__mark"><img src="/brand/agata-mark.png" alt="" /></span>
-              <span className="story-showcase__copy"><strong>Um espaço, toda a operação.</strong><small>Do onboarding à fatura, sem saltar entre ferramentas.</small></span>
-            </div>
-            <div className="story-showcase__stats">
-              <div><strong>7 dias</strong><small>TESTE GRÁTIS</small></div>
-              <div><strong>1</strong><small>ESPAÇO</small></div>
-              <div><strong>0</strong><small>COMPLICAÇÕES</small></div>
-            </div>
+        <div className="auth-story__inner">
+          <Brand />
+          <div className="auth-story__content">
+            <span className="eyebrow">ÁGATA ERP</span>
+            <h1>Gestão simples para o seu negócio.</h1>
+            <p>Vendas, stock e facturação num só lugar.</p>
           </div>
-        </div>
-        <div className="story-foot">
-          <span className="story-foot__spark">✳</span>
-          <span>Feito para empresas angolanas.<br /><strong>Todos os direitos reservados · Nobug Labs</strong></span>
         </div>
       </section>
 
@@ -136,13 +118,12 @@ export function AuthScreen({
         <div className={mode === 'register' ? 'auth-form-wrap auth-form-wrap--register' : 'auth-form-wrap'}>
           <div className="auth-mobile-brand"><Brand /></div>
           <div className="auth-heading">
-            <span className="eyebrow">{mode === 'login' ? 'BEM-VINDO DE VOLTA' : 'COMECE AQUI'}</span>
             <h2>{mode === 'login'
-              ? 'Entre na sua conta'
-              : ['Escolha o seu negócio', 'Dados da empresa', 'Crie o seu acesso'][registerStep - 1]}</h2>
+              ? 'Entrar'
+              : ['Tipo de negócio', 'Dados da empresa', 'Criar acesso'][registerStep - 1]}</h2>
             <p>{mode === 'login'
-              ? 'Aceda ao seu espaço Ágata ERP.'
-              : ['Defina como a Ágata irá organizar o seu espaço.', 'Informe os dados identificativos da empresa.', 'Use estes dados para entrar e administrar o primeiro espaço.'][registerStep - 1]}</p>
+              ? 'Aceda à sua conta para continuar.'
+              : ['Selecione a atividade da empresa.', 'Informe os dados da empresa.', 'Defina o administrador da conta.'][registerStep - 1]}</p>
           </div>
 
           <form className="auth-form" key={mode} onSubmit={submit}>
@@ -159,7 +140,7 @@ export function AuthScreen({
               </>
             ) : (
               <>
-                <div className="auth-stepper" aria-label="Etapas do cadastro">
+                <div className="auth-stepper" aria-label="Etapas do registo">
                   {[['Negócio', 1], ['Empresa', 2], ['Acesso', 3]].map(([label, step]) => {
                     const stepNumber = Number(step);
                     return (
@@ -177,7 +158,7 @@ export function AuthScreen({
                 {registerStep === 1 && (
                   <fieldset className="business-type-fieldset">
                     <legend>Qual é o tipo de negócio?</legend>
-                    <p>Este espaço será configurado para esta atividade e não poderá ser alterado depois.</p>
+                    <p>Este espaço será configurado para esta atividade.</p>
                     <div className="business-type-grid">
                       {verticalRegistry.map((type) => (
                         <label className={industryCode === type.code ? 'business-type-card business-type-card--selected' : 'business-type-card'} key={type.code}>
@@ -232,7 +213,7 @@ export function AuthScreen({
                       <span>Palavra-passe</span>
                       <input name="admin_password" required type="password" minLength={10} maxLength={128} autoComplete="new-password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} placeholder="Pelo menos 10 caracteres" />
                     </label>
-                    <p className="field-hint">Após a aprovação, terá 7 dias grátis para usar o ERP completo deste tipo de negócio e escolher um plano.</p>
+                    <p className="field-hint">Após a aprovação, terá 7 dias grátis para experimentar o ERP.</p>
                   </>
                 )}
               </>
@@ -252,19 +233,18 @@ export function AuthScreen({
               )}
               <button className="button button--primary button--large" type="submit" disabled={busy}>
                 {busy
-                  ? 'A processar…'
+                  ? 'A processar...'
                   : mode === 'login'
-                    ? 'Entrar na Ágata'
+                    ? 'Entrar'
                     : registerStep < 3
                       ? 'Continuar'
-                      : 'Criar conta e empresa'}
-                <span aria-hidden="true">→</span>
+                      : 'Criar conta'}
               </button>
             </div>
           </form>
 
           <div className="auth-switch">
-            <span>{mode === 'login' ? 'Ainda não tem uma conta?' : 'Já tem uma conta?'}</span>
+            <span>{mode === 'login' ? 'Ainda não tem conta?' : 'Já tem uma conta?'}</span>
             <button type="button" onClick={() => {
               setMode(mode === 'login' ? 'register' : 'login');
               setRegisterStep(1);
@@ -273,7 +253,6 @@ export function AuthScreen({
               {mode === 'login' ? 'Registar empresa' : 'Iniciar sessão'}
             </button>
           </div>
-          <footer className="auth-legal">Ao continuar, confirma que tem autorização para representar a empresa.</footer>
         </div>
       </section>
     </main>

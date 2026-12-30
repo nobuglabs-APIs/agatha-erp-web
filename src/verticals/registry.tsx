@@ -1,4 +1,4 @@
-import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+﻿import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import type { IconName } from '../components/Icon';
 
 export type VerticalCode =
@@ -38,11 +38,7 @@ function commerce(): VerticalDefinition {
     icon: 'store',
     emblem: '▣',
     theme: { accent: '#b7794d', accentStrong: '#7d4728', surface: '#fffaf5', surfaceSoft: '#f7eee4' },
-    tabs: [
-      { id: 'pos', label: 'Caixa' },
-      { id: 'promotions', label: 'Promoções' },
-      { id: 'returns', label: 'Devoluções' },
-    ],
+    tabs: [],
     component: lazy<ComponentType<VerticalWorkspaceProps>>(() => import('./commerce').then(({ CommercePage }) => ({ default: CommercePage }))),
   };
 }
@@ -53,7 +49,7 @@ function restaurant(): VerticalDefinition {
     name: 'Restaurante',
     description: 'Mesas, pedidos, cozinha e contas.',
     icon: 'utensils',
-    emblem: '♨',
+    emblem: '🍽',
     theme: { accent: '#c65d3a', accentStrong: '#8e3b28', surface: '#fffaf7', surfaceSoft: '#f8ebe5' },
     tabs: [
       { id: 'floor', label: 'Sala' },

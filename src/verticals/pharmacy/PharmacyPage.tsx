@@ -3,6 +3,7 @@ import { request } from '../../api/client';
 import type { Page } from '../../api/types';
 import type { Product } from '../../components/operations/shared';
 import { dateTime, getErrorMessage, listPage, money } from '../../components/operations/shared';
+import { Pagination, usePagination } from '../../components/operations/Pagination';
 import { VerticalWorkspacePanel } from '../VerticalWorkspacePanel';
 
 interface PharmacyProduct {
@@ -92,6 +93,8 @@ function today() {
   return new Date().toISOString().slice(0, 10);
 }
 
+interface CashSession { id: string; status: 'open' | 'closed'; opening_cash_cents: number; expected_cash_cents: number | null; opened_at: string; closed_at: string | null; notes: string | null; counted_cash_cents: number | null; difference_cents: number | null; }
+
 export function PharmacyPage({ companyId, activeTab }: { companyId: string; activeTab: string }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [configured, setConfigured] = useState<PharmacyProduct[]>([]);
@@ -107,6 +110,12 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [cashSession, setCashSession] = useState<CashSession | null>(null);
+  const [cashModalOpen, setCashModalOpen] = useState(false);
+  const [openingAmount, setOpeningAmount] = useState('0.00');
+  const [cashBusy, setCashBusy] = useState(false);
+  const [cashError, setCashError] = useState('');
+  const [cashNotice, setCashNotice] = useState('');
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -138,6 +147,36 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
   }, [companyId]);
 
   useEffect(() => { void loadData(); }, [loadData]);
+
+  const loadCash = useCallback(async () => {
+    setCashError('');
+    try {
+      const active = await request<CashSession | null>('/cash-register/active', { companyId });
+      setCashSession(active);
+    } catch (reason) {
+      setCashError(getErrorMessage(reason, 'N?o foi poss?vel carregar o estado do caixa.'));
+    }
+  }, [companyId]);
+  useEffect(() => { void loadCash(); }, [loadCash]);
+
+  async function openCashSession(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const cents = Math.round(Number(openingAmount.replace(',', '.')) * 100);
+    if (!Number.isFinite(cents) || cents < 0) return;
+    setCashBusy(true);
+    setCashError('');
+    setCashNotice('');
+    try {
+      await request<CashSession>('/cash-register/sessions', { method: 'POST', companyId, body: { opening_cash_cents: cents } });
+      setCashNotice('Caixa aberto com sucesso.');
+      setCashModalOpen(false);
+      await loadCash();
+    } catch (reason) {
+      setCashError(getErrorMessage(reason, 'N?o foi poss?vel abrir o caixa.'));
+    } finally {
+      setCashBusy(false);
+    }
+  }
 
   async function configureProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -241,6 +280,11 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    if (!cashSession) {
+      setError('Abra o caixa antes de concluir a dispensa.');
+      setCashModalOpen(true);
+      return;
+    }
     if (!dispenseCart.length) {
       setError('Adicione pelo menos um medicamento à dispensa.');
       return;
@@ -339,16 +383,27 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
   const unconfigured = products.filter((product) => !configured.some((item) => item.product_id === product.id));
   const selectedProduct = unconfigured.find((product) => product.id === productToConfigure);
   const stockMismatchCount = stock.filter((item) => item.stock_difference !== 0).length;
+  const stockPaging = usePagination(stock, 5);
+  const dispenseCartPaging = usePagination(dispenseCart, 5);
+  const batchPaging = usePagination(batches, 5);
+  const prescriptionPaging = usePagination(prescriptions, 5);
+  const dispensePaging = usePagination(dispenses, 5);
+  const controlledPaging = usePagination(controlled, 5);
 
   return (
     <div className="ops-page">
-      <div className="ops-page-heading">
-        <div><span className="eyebrow">FARMÁCIA</span><h1>Operação da farmácia</h1><p>Atenda no balcão com stock global, controlo por lote, prescrições e rastreabilidade.</p></div>
-        <button type="button" className="ops-icon-button" aria-label="Atualizar farmácia" onClick={() => void loadData()}>↻</button>
+            <div className="ops-page-heading">
+        <div><span className="eyebrow">FARM?CIA</span><h1>Farm?cia</h1><p>Stock por lote, validade, receitas e dispensa com auditoria FEFO.</p></div>
+        <div className="ops-page-actions">
+          <button type="button" className="button button--secondary" onClick={() => setCashModalOpen(true)}>{cashSession ? 'Caixa aberto' : 'Abertura do caixa'}</button>
+          <button type="button" className="ops-icon-button" aria-label="Atualizar farm?cia" onClick={() => void loadData()}>?</button>
+        </div>
       </div>
       {error && <div className="ops-alert ops-alert--error" role="alert">{error}</div>}
       {notice && <div className="ops-alert ops-alert--success" role="status">{notice}</div>}
-      {loading ? <div className="ops-loading"><span className="loading-dot" />A carregar farmácia…</div> : (
+      {cashError && <div className="ops-alert ops-alert--error" role="alert">{cashError}</div>}
+      {cashNotice && <div className="ops-alert ops-alert--success" role="status">{cashNotice}</div>}
+{loading ? <div className="ops-loading"><span className="loading-dot" />A carregar farmácia…</div> : (
         <>
           <section className="ops-metrics ops-metric-grid--three">
             <article className="ops-metric"><span className="ops-metric__label">Produtos configurados</span><strong>{configured.length}</strong></article>
@@ -361,9 +416,10 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
             <div className="ops-card-heading"><div><h2>Medicamentos e disponibilidade</h2><p>O saldo dos lotes deve corresponder ao stock global do produto.</p></div></div>
             {!!stockMismatchCount && <div className="ops-alert ops-alert--error" role="alert">{stockMismatchCount} medicamento(s) têm diferença. A reconciliação ajusta o saldo global para corresponder aos lotes; as quantidades dos lotes ficam intactas.</div>}
             <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Medicamento</th><th>Stock global</th><th>Nos lotes</th><th>Diferença</th><th>Lotes</th><th>Validade próxima</th><th>Regime</th><th>Ação</th></tr></thead><tbody>
-              {stock.map((item) => <tr key={item.product_id}><td>{item.name}<small>{item.sku}</small></td><td>{item.stock_quantity}</td><td>{item.batch_stock_quantity}</td><td>{item.stock_difference}</td><td>{item.batch_count}</td><td>{item.nearest_expiry || '—'}</td><td>{item.controlled_schedule === 'none' ? item.prescription_required ? 'Com prescrição' : 'Venda livre' : item.controlled_schedule}</td><td>{item.stock_difference !== 0 && <button type="button" className="button button--quiet" disabled={busy} onClick={() => void reconcileStock(item)}>Reconciliar</button>}</td></tr>)}
+              {stockPaging.pageItems.map((item) => <tr key={item.product_id}><td>{item.name}<small>{item.sku}</small></td><td>{item.stock_quantity}</td><td>{item.batch_stock_quantity}</td><td>{item.stock_difference}</td><td>{item.batch_count}</td><td>{item.nearest_expiry || '—'}</td><td>{item.controlled_schedule === 'none' ? item.prescription_required ? 'Com prescrição' : 'Venda livre' : item.controlled_schedule}</td><td>{item.stock_difference !== 0 && <button type="button" className="button button--quiet" disabled={busy} onClick={() => void reconcileStock(item)}>Reconciliar</button>}</td></tr>)}
               {!stock.length && <tr><td className="ops-table-empty" colSpan={8}>Configure medicamentos e receba lotes para iniciar o stock da farmácia.</td></tr>}
             </tbody></table></div>
+            <Pagination page={stockPaging.page} totalPages={stockPaging.totalPages} onChange={stockPaging.setPage} label="Medicamentos" />
           </section>
           </VerticalWorkspacePanel>
 
@@ -426,16 +482,19 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
               <section className="ops-card ops-field--wide" aria-label="Medicamentos na dispensa">
                 <div className="ops-card-heading"><div><h3>Dispensa atual</h3><p>{dispenseCart.length} medicamento(s)</p></div></div>
                 {dispenseCart.length ? <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Medicamento</th><th>Quantidade</th><th>Subtotal</th><th></th></tr></thead><tbody>
-                  {dispenseCart.map((item) => {
+                  {dispenseCartPaging.pageItems.map((item) => {
                     const product = configured.find((row) => row.product_id === item.productId);
                     return <tr key={item.productId}><td>{product?.name || 'Medicamento'}</td><td>{item.quantity}</td><td>{money((product?.unit_price_cents || 0) * item.quantity)}</td><td><button type="button" className="button button--quiet" onClick={() => setDispenseCart((current) => current.filter((row) => row.productId !== item.productId))}>Remover</button></td></tr>;
                   })}
                 </tbody></table></div> : <p className="ops-table-empty">Adicione medicamentos para preparar a venda.</p>}
+                <Pagination page={dispenseCartPaging.page} totalPages={dispenseCartPaging.totalPages} onChange={dispenseCartPaging.setPage} label="Dispensa" />
               </section>
               <label className="ops-field"><span>Prescrição (opcional)</span><select name="prescription_id" defaultValue=""><option value="">Sem prescrição</option>{prescriptions.filter((item) => item.status === 'open' || item.status === 'partially_dispensed').map((item) => <option key={item.id} value={item.id}>#{item.number} · {item.patient_name}</option>)}</select></label>
               <label className="ops-field"><span>Paciente</span><input name="patient_name" maxLength={160} /></label>
               <label className="ops-field"><span>Pagamento</span><select name="payment_method">{paymentMethods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-              <div className="ops-form-actions"><button className="button button--primary" type="submit" disabled={busy || !dispenseCart.length}>Concluir dispensa</button></div>
+              {!cashSession && <button type="button" className="button button--secondary" onClick={() => setCashModalOpen(true)}>Abertura do caixa</button>}
+              <div className="ops-form-actions"><button className="button button--primary" type="submit" disabled={busy || !cashSession || !dispenseCart.length}>Concluir dispensa</button></div>
+              {!cashSession && <small className="ops-form-help">Abra o caixa antes de concluir a dispensa.</small>}
             </form>
             </VerticalWorkspacePanel>
           </section>
@@ -444,17 +503,19 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
             <VerticalWorkspacePanel id="batches" activeId={activeTab}>
             <section className="ops-card"><div className="ops-card-heading"><div><h2>Lotes e validade</h2><p>{batches.length} lotes com saldo</p></div></div>
               <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Produto/lote</th><th>Validade</th><th>Saldo</th><th>Fornecedor</th></tr></thead><tbody>
-                {batches.map((batch) => <tr key={batch.id}><td>{batch.product_name}<small>{batch.batch_number}</small></td><td>{batch.expiry_date}</td><td>{batch.quantity_remaining}</td><td>{batch.supplier_name || '—'}</td></tr>)}
+                {batchPaging.pageItems.map((batch) => <tr key={batch.id}><td>{batch.product_name}<small>{batch.batch_number}</small></td><td>{batch.expiry_date}</td><td>{batch.quantity_remaining}</td><td>{batch.supplier_name || '—'}</td></tr>)}
                 {!batches.length && <tr><td className="ops-table-empty" colSpan={4}>Ainda não há lotes registados.</td></tr>}
               </tbody></table></div>
+              <Pagination page={batchPaging.page} totalPages={batchPaging.totalPages} onChange={batchPaging.setPage} label="Lotes" />
             </section>
             </VerticalWorkspacePanel>
             <VerticalWorkspacePanel id="prescriptions" activeId={activeTab}>
             <section className="ops-card"><div className="ops-card-heading"><div><h2>Prescrições</h2><p>{prescriptions.length} prescrições</p></div></div>
               <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Número/paciente</th><th>Médico</th><th>Emitida</th><th>Estado</th></tr></thead><tbody>
-                {prescriptions.map((item) => <tr key={item.id}><td>#{item.number}<small>{item.patient_name}</small></td><td>{item.doctor_name}</td><td>{item.issued_on}</td><td>{item.status}</td></tr>)}
+                {prescriptionPaging.pageItems.map((item) => <tr key={item.id}><td>#{item.number}<small>{item.patient_name}</small></td><td>{item.doctor_name}</td><td>{item.issued_on}</td><td>{item.status}</td></tr>)}
                 {!prescriptions.length && <tr><td className="ops-table-empty" colSpan={4}>Ainda não há prescrições.</td></tr>}
               </tbody></table></div>
+              <Pagination page={prescriptionPaging.page} totalPages={prescriptionPaging.totalPages} onChange={prescriptionPaging.setPage} label="Prescrições" />
             </section>
             </VerticalWorkspacePanel>
           </section>
@@ -462,20 +523,43 @@ export function PharmacyPage({ companyId, activeTab }: { companyId: string; acti
             <VerticalWorkspacePanel id="dispensing" activeId={activeTab}>
             <section className="ops-card"><div className="ops-card-heading"><div><h2>Dispensas recentes</h2><p>{dispenses.length} registos</p></div></div>
               <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Dispensa</th><th>Paciente</th><th>Valor</th><th>Estado</th><th>Data</th><th>Ação</th></tr></thead><tbody>
-              {dispenses.map((item) => <tr key={item.id}><td>#{item.number}</td><td>{item.patient_name}</td><td>{money(item.total_cents)}</td><td>{item.status}</td><td>{dateTime(item.created_at)}</td><td>{item.status === 'completed' && <button type="button" className="button button--quiet" disabled={busy} onClick={() => void cancelDispense(item)}>Anular</button>}</td></tr>)}
+              {dispensePaging.pageItems.map((item) => <tr key={item.id}><td>#{item.number}</td><td>{item.patient_name}</td><td>{money(item.total_cents)}</td><td>{item.status}</td><td>{dateTime(item.created_at)}</td><td>{item.status === 'completed' && <button type="button" className="button button--quiet" disabled={busy} onClick={() => void cancelDispense(item)}>Anular</button>}</td></tr>)}
               {!dispenses.length && <tr><td className="ops-table-empty" colSpan={6}>Ainda não há dispensas.</td></tr>}
               </tbody></table></div>
+              <Pagination page={dispensePaging.page} totalPages={dispensePaging.totalPages} onChange={dispensePaging.setPage} label="Dispensas" />
             </section>
             <section className="ops-card"><div className="ops-card-heading"><div><h2>Registo de medicamentos controlados</h2><p>Rastreabilidade por paciente, medicamento e lote.</p></div></div>
               <div className="ops-table-wrap"><table className="ops-table"><thead><tr><th>Dispensa</th><th>Paciente/médico</th><th>Medicamento</th><th>Quantidade</th><th>Lotes/data</th></tr></thead><tbody>
-                {controlled.map((item) => <tr key={`${item.dispense_id}-${item.product_name}`}><td>#{item.dispense_number}</td><td>{item.patient_name}<small>{item.doctor_name || '—'}</small></td><td>{item.product_name}</td><td>{item.quantity}</td><td>{item.batch_numbers || '—'}<small>{dateTime(item.dispensed_at)}</small></td></tr>)}
+                {controlledPaging.pageItems.map((item) => <tr key={`${item.dispense_id}-${item.product_name}`}><td>#{item.dispense_number}</td><td>{item.patient_name}<small>{item.doctor_name || '—'}</small></td><td>{item.product_name}</td><td>{item.quantity}</td><td>{item.batch_numbers || '—'}<small>{dateTime(item.dispensed_at)}</small></td></tr>)}
                 {!controlled.length && <tr><td className="ops-table-empty" colSpan={5}>Ainda não há dispensas de medicamentos controlados.</td></tr>}
               </tbody></table></div>
+              <Pagination page={controlledPaging.page} totalPages={controlledPaging.totalPages} onChange={controlledPaging.setPage} label="Controlados" />
             </section>
             </VerticalWorkspacePanel>
           </section>
           {!!expiring.length && <div className="ops-alert" role="status">{expiring.length} lote(s) expiram nos próximos 90 dias. Reveja a lista de lotes e priorize a dispensa.</div>}
         </>
+      )}
+      {cashModalOpen && (
+        <div className="ops-modal-overlay" role="dialog" aria-modal="true" aria-label="Abertura do caixa">
+          <div className="ops-modal">
+            <div className="ops-modal__head">
+              <div><h2>Abertura do caixa</h2><p>{cashSession ? 'J? existe uma sess?o de caixa aberta.' : 'Indique o fundo inicial para abrir o caixa.'}</p></div>
+              <button type="button" className="ops-close" aria-label="Fechar" onClick={() => setCashModalOpen(false)}>?</button>
+            </div>
+            {cashSession ? (
+              <div className="ops-modal__body">
+                <p className="ops-credit-note">Caixa aberto em {new Date(cashSession.opened_at).toLocaleString('pt-AO')} com fundo {money(cashSession.opening_cash_cents)}.</p>
+                <div className="ops-form-actions"><button type="button" className="button button--primary" onClick={() => setCashModalOpen(false)}>Fechar</button></div>
+              </div>
+            ) : (
+              <form className="ops-form-grid ops-modal__body" onSubmit={(event) => void openCashSession(event)}>
+                <label className="ops-field"><span>Fundo inicial (Kz)</span><input type="number" inputMode="decimal" min="0" step="0.01" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} required /></label>
+                <div className="ops-form-actions ops-field--wide"><button type="button" className="button button--secondary" onClick={() => setCashModalOpen(false)}>Cancelar</button><button className="button button--primary" type="submit" disabled={cashBusy}>{cashBusy ? 'A abrir?' : 'Abrir caixa'}</button></div>
+              </form>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

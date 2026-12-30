@@ -2,7 +2,7 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { request } from '../api/client';
 import { syncPendingSales } from '../api/offlineSync';
 import { listenOfflineChanges, listPendingSales } from '../api/offlineStore';
-import type { Company, CompanyFeatures, Membership, UserProfile } from '../api/types';
+import type { Company, CompanyFeatures, Membership, MyPermissions, UserProfile } from '../api/types';
 import { getVertical } from '../verticals/registry';
 import { Brand } from './Brand';
 import { Icon, type IconName } from './Icon';
@@ -71,6 +71,7 @@ export function OperationalWorkspace({
   const [view, setView] = useState<View>(defaultView);
   const [refreshKey, setRefreshKey] = useState(0);
   const [features, setFeatures] = useState<CompanyFeatures | null>(null);
+  const [myPermissions, setMyPermissions] = useState<MyPermissions>({ is_admin: false, permissions: [] });
   const [featuresError, setFeaturesError] = useState('');
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingSaleCount, setPendingSaleCount] = useState(0);
@@ -128,13 +129,24 @@ export function OperationalWorkspace({
       return () => { active = false; };
     }
 
-    request<CompanyFeatures>('/company/features', { companyId })
-      .then((result) => { if (active) setFeatures(result); })
+    Promise.all([
+      request<CompanyFeatures>('/company/features', { companyId }),
+      request<MyPermissions>('/company/permissions', { companyId }),
+    ])
+      .then(([result, perms]) => {
+        if (active) {
+          setFeatures(result);
+          setMyPermissions(perms);
+        }
+      })
       .catch((reason: unknown) => {
         if (active) setFeaturesError(reason instanceof Error ? reason.message : 'Não foi possível carregar as verticais.');
       });
     return () => { active = false; };
   }, [billingOnly, companyId, defaultView]);
+
+  const permissionSet = useMemo(() => new Set(myPermissions.permissions), [myPermissions.permissions]);
+  const hasPerm = (perm: string) => myPermissions.is_admin || permissionSet.has(perm);
 
   const navigation = useMemo<NavigationItem[]>(() => {
     if (billingOnly) {
@@ -145,15 +157,6 @@ export function OperationalWorkspace({
         .filter((item) => features.core_modules.includes(item.module))
         .map((item) => ({ ...item }))
       : [...coreNavigation];
-    for (const pack of features?.packs.filter((pack) => pack.enabled && pack.is_primary) || []) {
-      items.push({
-        id: `industry:${pack.code}`,
-        label: getVertical(pack.code)?.name || pack.name,
-        icon: getVertical(pack.code)?.icon || 'spark',
-        module: '',
-        section: 'vertical',
-      });
-    }
     if (canManageBilling) {
       items.push({ id: 'settings', label: 'Configurações', icon: 'grid', module: '', section: 'management' });
     }
@@ -166,7 +169,7 @@ export function OperationalWorkspace({
 
   useEffect(() => {
     const auxiliaryViews = new Set(['billing', 'settings']);
-    if (features && !auxiliaryViews.has(view) && !navigation.some((item) => item.id === view)) {
+    if (features && !view.startsWith('industry:') && !auxiliaryViews.has(view) && !navigation.some((item) => item.id === view)) {
       setView(navigation[0]?.id || 'billing');
     }
   }, [features, navigation, view]);
@@ -197,10 +200,11 @@ export function OperationalWorkspace({
     };
   }, [mobileMenuOpen]);
 
+  const activeNavId = view.startsWith('industry:') ? 'sales' : view;
   const mobilePrimaryNavigation = navigation
     .filter((item) => item.section === 'primary')
     .slice(0, 4);
-  const mobileMenuActive = mobileMenuOpen || !mobilePrimaryNavigation.some((item) => item.id === view);
+  const mobileMenuActive = mobileMenuOpen || !mobilePrimaryNavigation.some((item) => item.id === activeNavId);
 
   function navigate(next: string) {
     setView(next);
@@ -209,12 +213,7 @@ export function OperationalWorkspace({
     setMobileMenuOpen(false);
   }
 
-  const sidebarNavigation = activeVertical
-    ? [
-      { id: `industry:${activeVertical.code}`, label: activeVertical.name, icon: activeVertical.icon, module: '', section: 'vertical' as const },
-      ...navigation.filter((item) => item.section !== 'vertical'),
-    ]
-    : navigation;
+  const sidebarNavigation = navigation;
 
   function selectVerticalTab(tabId: string) {
     setVerticalTab(tabId);
@@ -254,13 +253,12 @@ export function OperationalWorkspace({
             const captions = {
               primary: 'OPERAÇÕES',
               finance: 'DOCUMENTOS E FINANÇAS',
-              vertical: 'VERTICAIS',
               management: 'GESTÃO',
             };
             return (
               <div className="ops-nav__group" key={item.id}>
                 {showCaption && <span className="ops-nav__caption">{captions[section as keyof typeof captions]}</span>}
-                <button type="button" title={item.label} aria-label={item.label} className={view === item.id ? 'ops-nav__item ops-nav__item--active' : 'ops-nav__item'} key={item.id} onClick={() => navigate(item.id)}>
+                <button type="button" title={item.label} aria-label={item.label} className={activeNavId === item.id ? 'ops-nav__item ops-nav__item--active' : 'ops-nav__item'} key={item.id} onClick={() => navigate(item.id)}>
                   <span className="ops-nav__icon" aria-hidden="true"><Icon name={item.icon} /></span>
                   <span className="ops-nav__label">{item.label}</span>
                   {item.id === 'sales' && <span className="ops-nav__shortcut">POS</span>}
@@ -283,7 +281,7 @@ export function OperationalWorkspace({
           <div className="ops-breadcrumb">
             <span>Empresa</span>
             <b>/</b>
-            <strong>{view === 'billing' ? 'Plano e faturação' : view === 'settings' ? 'Configurações' : navigation.find((item) => item.id === view)?.label}</strong>
+            <strong>{view === 'billing' ? 'Plano e faturação' : view === 'settings' ? 'Configurações' : view.startsWith('industry:') ? activeVertical?.name || 'Comércio' : navigation.find((item) => item.id === view)?.label}</strong>
           </div>
           <div className="ops-topbar__right">
             <span className={isOnline ? 'ops-live' : 'ops-live ops-live--offline'}>
@@ -311,17 +309,17 @@ export function OperationalWorkspace({
           </div>
         </header>
         <div className="ops-content">
-          {activeVertical && (
+          {activeVertical && view.startsWith('industry:') && activeVertical.code !== 'commerce' && (
             <VerticalWorkspaceHeader
               vertical={activeVertical}
-              activeTab={view.startsWith('industry:') ? verticalTab : ''}
+              activeTab={verticalTab}
               onSelectTab={selectVerticalTab}
             />
           )}
           {featuresError && <div className="ops-alert ops-alert--error" role="alert">{featuresError}</div>}
           {syncError && <div className="ops-alert ops-alert--warning" role="status">{syncError}</div>}
           {view === 'overview' && <DashboardPage key={`dashboard-${refreshKey}`} companyId={companyId} userName={profile.full_name} onNavigate={navigate} />}
-          {view === 'products' && <ProductsPage key={`products-${refreshKey}`} companyId={companyId} />}
+          {view === 'products' && <ProductsPage key={`products-${refreshKey}`} companyId={companyId} canWrite={hasPerm('products.write')} />}
           {view === 'documents' && <DocumentsPage key={`documents-${refreshKey}`} companyId={companyId} />}
           {view === 'receivables' && <ReceivablesPage key={`receivables-${refreshKey}`} companyId={companyId} />}
           {view === 'purchases' && <PurchasesPage key={`purchases-${refreshKey}`} companyId={companyId} />}
@@ -337,6 +335,7 @@ export function OperationalWorkspace({
               companyId={companyId}
               onCompanyUpdated={onCompanyUpdated}
               canManageBilling={canManageBilling}
+              canManageUsers={hasPerm('users.manage')}
               onOpenBilling={() => navigate('billing')}
             />
           )}
@@ -363,7 +362,7 @@ export function OperationalWorkspace({
       </main>
       <nav className="ops-mobile-nav" aria-label="Navegação">
         {mobilePrimaryNavigation.map((item) => (
-          <button type="button" className={view === item.id ? 'ops-mobile-nav__item ops-mobile-nav__item--active' : 'ops-mobile-nav__item'} key={item.id} onClick={() => navigate(item.id)}>
+          <button type="button" className={activeNavId === item.id ? 'ops-mobile-nav__item ops-mobile-nav__item--active' : 'ops-mobile-nav__item'} key={item.id} onClick={() => navigate(item.id)}>
             <span aria-hidden="true"><Icon name={item.icon} size={19} /></span><small>{item.id === 'overview' ? 'Início' : item.label}</small>
           </button>
         ))}
@@ -393,7 +392,7 @@ export function OperationalWorkspace({
             )}
             <div className="ops-sheet__grid">
               {sidebarNavigation.map((item) => (
-                <button type="button" className={view === item.id ? 'ops-sheet__item ops-sheet__item--active' : 'ops-sheet__item'} key={item.id} onClick={() => navigate(item.id)}>
+                <button type="button" className={activeNavId === item.id ? 'ops-sheet__item ops-sheet__item--active' : 'ops-sheet__item'} key={item.id} onClick={() => navigate(item.id)}>
                   <span aria-hidden="true"><Icon name={item.icon} size={18} /></span>
                   <small>{item.label}</small>
                 </button>
